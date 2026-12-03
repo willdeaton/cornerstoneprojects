@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import { ResetPasswordForm } from './ResetPasswordForm';
 
 export default async function ResetPasswordPage({
@@ -13,7 +13,7 @@ export default async function ResetPasswordPage({
   if (user) redirect('/dashboard');
 
   const { token } = await searchParams;
-  const branding = await getBranding();
+  const branding = await getBrandingUrls();
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-brand-ink px-4">

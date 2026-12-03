@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
-import { listProjects, projectHours, listInvoiceTallies } from '@/lib/data';
+import { listProjects, listProjectHours, listInvoiceTallies } from '@/lib/data';
 import { billingSummary, EMPTY_TALLY, type InvoiceTally } from '@/lib/billing';
 import type { ProjectStatus } from '@/lib/types';
 import { PageHeader } from '@/components/ui';
@@ -36,14 +36,13 @@ export default async function ProjectsPage({
   );
   if (filter === 'active') projects = projects.filter((p) => p.status !== 'completed');
 
-  const hoursById = new Map(
-    await Promise.all(projects.map(async (p) => [p.id, await projectHours(p.id)] as const))
-  );
   // Billing is an admin/manager concern, same as the Billing page itself.
   const canBill = me.role === 'admin' || me.role === 'manager';
-  const tallies: Map<number, InvoiceTally> = canBill
-    ? await listInvoiceTallies(projects.map((p) => p.id))
-    : new Map();
+  const ids = projects.map((p) => p.id);
+  const [hoursById, tallies] = await Promise.all([
+    listProjectHours(ids),
+    canBill ? listInvoiceTallies(ids) : Promise.resolve(new Map<number, InvoiceTally>()),
+  ]);
 
   // Flattened here so the table gets one plain, sortable array — the client
   // side has no business re-deriving billing stages.

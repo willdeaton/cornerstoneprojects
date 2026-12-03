@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { activeEntry } from '@/lib/data';
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import { AppShell } from './AppShell';
 import { BackupReminder } from './BackupReminder';
 
@@ -9,7 +9,7 @@ export default async function AuthedLayout({ children }: { children: React.React
   const user = await getCurrentUser();
   if (!user) redirect('/login');
 
-  const [active, branding] = await Promise.all([activeEntry(user.id), getBranding()]);
+  const [active, branding] = await Promise.all([activeEntry(user.id), getBrandingUrls()]);
 
   return (
     <AppShell

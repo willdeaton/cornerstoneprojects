@@ -1703,6 +1703,31 @@ export async function projectHours(projectId: number): Promise<number> {
   return Math.max(0, row?.hours ?? 0);
 }
 
+/**
+ * projectHours() for a whole list at once, keyed by project. One query instead
+ * of one per project: the Projects list used to fire a round trip per row,
+ * ten at a time, which is what made it crawl. Projects with no closed time are
+ * simply absent from the map.
+ */
+export async function listProjectHours(projectIds: number[]): Promise<Map<number, number>> {
+  if (projectIds.length === 0) return new Map();
+  const rows = await q<{ project_id: number; hours: number }>(
+    `SELECT t.project_id,
+            COALESCE(SUM(
+              EXTRACT(EPOCH FROM (t.clock_out - t.clock_in))
+              - COALESCE((
+                  SELECT SUM(EXTRACT(EPOCH FROM (COALESCE(b.break_end, t.clock_out) - b.break_start)))
+                  FROM time_breaks b WHERE b.time_entry_id = t.id
+                ), 0)
+            ), 0) / 3600.0 AS hours
+     FROM time_entries t
+     WHERE t.project_id = ANY($1::int[]) AND t.clock_out IS NOT NULL
+     GROUP BY t.project_id`,
+    [projectIds]
+  );
+  return new Map(rows.map((r) => [r.project_id, Math.max(0, Number(r.hours) || 0)]));
+}
+
 /** Net hours (minus breaks) the user has logged in the last 7 days. */
 export async function weekNetHours(userId: number): Promise<number> {
   const row = await one<{ hours: number }>(

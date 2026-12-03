@@ -1,13 +1,13 @@
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
 
 export default async function ForgotPasswordPage() {
   const user = await getCurrentUser();
   if (user) redirect('/dashboard');
 
-  const branding = await getBranding();
+  const branding = await getBrandingUrls();
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-brand-ink px-4">

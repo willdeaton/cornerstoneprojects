@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { listActiveWorkers, listProjects } from '@/lib/data';
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import {
   listCompletedJobTasks,
   listHolidays,
@@ -83,7 +83,7 @@ export default async function TvPage({
       listSiteDays({ from, to: addDays(from, weeks * 7 + 14) }),
       listActiveWorkers(),
       listProjects(),
-      getBranding(),
+      getBrandingUrls(),
     ]);
 
   const tasks = [...liveTasks, ...finishedTasks];
