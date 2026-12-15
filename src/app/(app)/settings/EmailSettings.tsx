@@ -2,12 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
-const SECRET_MASK = '••••••••';
-
 interface Settings {
   from_name: string;
   from_email: string;
-  smtp_password: string; // masked from the server
 }
 
 export function EmailSettings() {
@@ -27,7 +24,6 @@ export function EmailSettings() {
         setSettings({
           from_name: data.settings.from_name ?? '',
           from_email: data.settings.from_email ?? '',
-          smtp_password: data.settings.smtp_password ?? '',
         });
       } catch (e) {
         setMsg({ kind: 'err', text: (e as Error).message });
@@ -56,7 +52,6 @@ export function EmailSettings() {
       setSettings({
         from_name: data.settings.from_name ?? '',
         from_email: data.settings.from_email ?? '',
-        smtp_password: data.settings.smtp_password ?? '',
       });
       setMsg({ kind: 'ok', text: 'Email settings saved.' });
     } catch (e) {
@@ -113,22 +108,6 @@ export function EmailSettings() {
         The provider API key is read from the <code>SENDGRID_API_KEY</code>{' '}
         environment variable and is never stored here.
       </p>
-
-      {/* Legacy secret field — masked, only overwritten when you type a real value. */}
-      <div>
-        <label className="label">Legacy SMTP password (unused)</label>
-        <input
-          className="input"
-          type="password"
-          value={settings.smtp_password}
-          onChange={(e) => update('smtp_password', e.target.value)}
-          placeholder={SECRET_MASK}
-        />
-        <p className="mt-1 text-xs text-brand-gray">
-          Retained for backwards-compatibility; not used for delivery. Leave the
-          mask in place to keep the stored value.
-        </p>
-      </div>
 
       {msg && (
         <p

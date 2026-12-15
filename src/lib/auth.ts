@@ -43,6 +43,13 @@ export function verifyPassword(plain: string, hash: string): boolean {
   return bcrypt.compareSync(plain, hash);
 }
 
+/**
+ * A hash to compare against when there is no account, so a sign-in for an
+ * unknown email takes as long as one for a wrong password. Without it the
+ * response time says which addresses exist.
+ */
+const NO_SUCH_USER_HASH = bcrypt.hashSync('no-such-user', 10);
+
 /** Validate credentials; returns the user row (without hash) or null. */
 export async function authenticate(email: string, password: string): Promise<User | null> {
   const db = await getDb();
@@ -50,7 +57,10 @@ export async function authenticate(email: string, password: string): Promise<Use
     email.trim().toLowerCase(),
   ]);
   const row = rows[0] as (User & { password_hash: string }) | undefined;
-  if (!row) return null;
+  if (!row) {
+    verifyPassword(password, NO_SUCH_USER_HASH);
+    return null;
+  }
   if (!verifyPassword(password, row.password_hash)) return null;
   const { password_hash, ...user } = row;
   return user;
@@ -95,6 +105,14 @@ export async function touchSession(): Promise<void> {
   if (!token) return;
   const db = await getDb();
   await db.query('UPDATE sessions SET last_active_at = now() WHERE token = $1', [token]);
+}
+
+/** End every session this user has, on every device, this one included. */
+export async function destroyAllSessions(userId: number): Promise<void> {
+  const db = await getDb();
+  await db.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
 }
 
 export async function destroySession(): Promise<void> {

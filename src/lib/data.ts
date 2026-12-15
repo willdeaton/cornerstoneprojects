@@ -3215,9 +3215,9 @@ export async function listDirectReports(managerId: number): Promise<UserRow[]> {
  */
 export async function getUserManagerInfo(
   id: number
-): Promise<{ role: string; active: number; manager_id: number | null } | undefined> {
-  return one<{ role: string; active: number; manager_id: number | null }>(
-    'SELECT role, active, manager_id FROM users WHERE id = $1',
+): Promise<{ role: string; active: number; manager_id: number | null; email: string } | undefined> {
+  return one<{ role: string; active: number; manager_id: number | null; email: string }>(
+    'SELECT role, active, manager_id, email FROM users WHERE id = $1',
     [id]
   );
 }

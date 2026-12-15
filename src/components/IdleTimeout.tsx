@@ -65,7 +65,7 @@ export function IdleTimeout() {
       const go = () => window.location.replace(why === 'timeout' ? '/login?timeout=1' : '/login');
       // Whether or not the server could be reached, the browser leaves: the
       // server refuses an idle session on its own, so nothing is lost either way.
-      endSessionAction().then(go, go);
+      endSessionAction(why === 'timeout' ? 'idle' : 'chosen').then(go, go);
     };
 
     const report = () => {
@@ -170,7 +170,7 @@ export function IdleTimeout() {
     leavingRef.current = true;
     localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));
     const go = () => window.location.replace('/login');
-    endSessionAction().then(go, go);
+    endSessionAction('chosen').then(go, go);
   };
 
   return <IdleWarningDialog secondsLeft={secondsLeft} onStay={stay} onSignOut={signOutNow} />;

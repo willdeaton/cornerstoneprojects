@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { logoutAction } from '@/app/actions/auth';
+import { logoutAction, logoutEverywhereAction } from '@/app/actions/auth';
 import { setViewAsAction } from '@/app/actions/view-as';
 import { SETTINGS_GROUPS, TIME_GROUP, itemActive, groupActive } from './nav-config';
 import { useEnterTransition } from '@/components/useEnterTransition';
@@ -490,6 +490,16 @@ function UserCard({ user, collapsed }: { user: NavUser; collapsed: boolean }) {
       <form action={logoutAction} className="mt-3">
         <button className="w-full rounded-lg border border-white/15 px-3 py-1.5 text-xs font-medium text-white/70 transition-[background-color,color,transform] duration-150 ease-out hover:bg-white/[0.08] hover:text-white active:scale-[0.98]">
           Sign out
+        </button>
+      </form>
+      {/* For a phone that went missing or a shared computer left signed in:
+          ends every session this account has, this one included. */}
+      <form action={logoutEverywhereAction} className="mt-1.5 text-center">
+        <button
+          className="text-[11px] text-white/40 underline-offset-2 transition-colors hover:text-white/70 hover:underline"
+          title="End every session for this account, on every device"
+        >
+          Sign out of all devices
         </button>
       </form>
     </div>

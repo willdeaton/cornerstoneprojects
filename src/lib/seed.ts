@@ -4,12 +4,35 @@ import bcrypt from 'bcryptjs';
 import { adminAccountFromEnv } from './admin-account';
 
 /**
+ * Whether the demo data (and its demo logins) should go into an empty
+ * database. Yes in development, unless SEED_DEMO_DATA=false; in production
+ * only when SEED_DEMO_DATA=true says so. A production database that starts
+ * empty gets exactly one account: the admin from ADMIN_EMAIL / ADMIN_PASSWORD
+ * (see admin-account.ts), and nothing with a password anyone could look up.
+ */
+export function demoSeedWanted(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.SEED_DEMO_DATA === 'true') return true;
+  if (env.SEED_DEMO_DATA === 'false') return false;
+  return env.NODE_ENV !== 'production';
+}
+
+/**
  * Seed the database on first run only (when there are no users).
  * Data mirrors the DLOM Group 2026 Project Dashboard starter workbook.
  */
 export async function ensureSeed(pool: Pool) {
   const { rows } = await pool.query('SELECT COUNT(*) AS n FROM users');
   if ((rows[0].n as number) > 0) return;
+
+  if (!demoSeedWanted()) {
+    if (!adminAccountFromEnv()) {
+      console.warn(
+        '[seed] The database has no users and no demo data is seeded in production. ' +
+          'Set ADMIN_EMAIL and ADMIN_PASSWORD so an admin account is created, or SEED_DEMO_DATA=true for the demo set.'
+      );
+    }
+    return;
+  }
 
   const hash = (p: string) => bcrypt.hashSync(p, 10);
 
@@ -36,11 +59,11 @@ export async function ensureSeed(pool: Pool) {
     const admin = adminAccountFromEnv() ?? {
       name: 'Will Deaton',
       email: 'wdeaton@dlomgroup.com',
-      password: 'cornerstone2026',
+      password: 'cornerstone-dev-2026',
     };
     const adminId = await insertUser(admin.name, admin.email, admin.password, 'admin');
-    const mikeId = await insertUser('Mike Johnson', 'mike@dlomgroup.com', 'welcome123', 'employee');
-    const daveId = await insertUser('Dave Smith', 'dave@dlomgroup.com', 'welcome123', 'employee');
+    const mikeId = await insertUser('Mike Johnson', 'mike@dlomgroup.com', 'welcome-dev-2026', 'employee');
+    const daveId = await insertUser('Dave Smith', 'dave@dlomgroup.com', 'welcome-dev-2026', 'employee');
 
     // ---- Open quotes (pipeline) — matches "Pipeline by Customer/Category" -
     const weekOf = daysAgo(3);

@@ -9,6 +9,7 @@ export const SETTINGS_GROUPS: NavGroupDef[] = [
       { href: '/settings', label: 'Company', exact: true },
       { href: '/settings/email', label: 'Email' },
       { href: '/settings/users', label: 'Users' },
+      { href: '/settings/activity', label: 'Activity Log' },
     ],
   },
   {

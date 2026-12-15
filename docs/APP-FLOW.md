@@ -76,7 +76,14 @@ per-feature work. It can only ever *lower* access — the cookie is honoured onl
 when the real role is `admin`, and only for `manager`/`employee`.
 
 Auth itself is a plain httpOnly session cookie (`cs_session`) → `sessions` row →
-user, 30-day expiry, bcrypt password hashes.
+user, 30-day expiry, bcrypt password hashes. Sign-in, "forgot password" and the
+reset form are rate limited per address and per account (`src/lib/rate-limit.ts`,
+in-process sliding windows), the password rule lives in
+`src/lib/password-policy.ts`, and every auth and account event is written to
+`auth_events` (`src/lib/audit.ts`, shown at `/settings/activity`). Managers may
+not touch admin accounts (`adminGuard` in `src/app/actions/users.ts`). Uploads
+are typed from their bytes (`src/lib/upload-types.ts`) and served through
+`src/lib/serve-file.ts`, which shows only images and PDFs inline.
 
 **Idle sign-out** — 20 minutes without input signs the person out, with a
 "still there?" dialog for the last minute (`src/components/IdleTimeout.tsx`,
