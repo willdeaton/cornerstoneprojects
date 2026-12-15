@@ -356,11 +356,14 @@ export function ScheduleBoard({
       else byProject.set(t.project_id, [t]);
     }
     // With a filter on, only jobs that match it are worth a row; with no
-    // filters, every live job appears.
+    // filters, every live job appears. Picking one job by name is the one
+    // exception: it earns its row even with nothing scheduled yet, since "this
+    // job hasn't been planned" is the answer the picker was asked for.
     const filtering = projectFilter !== 'all' || staffing !== 'all';
+    const picked = staffing === 'all' && projectFilter !== 'all' ? projectFilter : null;
 
     return projects
-      .filter((p) => !filtering || byProject.has(p.id))
+      .filter((p) => !filtering || byProject.has(p.id) || p.id === picked)
       .map((p) => {
         const list = byProject.get(p.id) ?? [];
         const sorted = [...list].sort((a, b) => {

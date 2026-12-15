@@ -107,13 +107,20 @@ export function jobLifecycle(i: LifecycleInput): Lifecycle {
   ];
   const visible = all.filter((s) => !s.billing || i.billing);
 
-  // The current step is the first one not yet done, reading past a quote the
-  // job never had. Progress billing can put "invoiced" ahead of "completed";
-  // the strip still points at the earliest open step, which is the work.
+  // Steps a job went past without ever having: a quote it was never given, or
+  // a schedule it never needed because the work was started (or finished)
+  // without phases on the board. Neither is something still to do.
+  const skipped: Partial<Record<LifecycleKey, boolean>> = {
+    quoted: !done.quoted,
+    scheduled: !done.scheduled && done.in_progress,
+  };
+
+  // The current step is the first one neither done nor skipped. Progress
+  // billing can put "invoiced" ahead of "completed"; the strip still points at
+  // the earliest open step, which is the work.
   let currentKey: LifecycleKey | null = null;
   for (const s of visible) {
-    if (s.key === 'quoted') continue;
-    if (!done[s.key]) {
+    if (!done[s.key] && !skipped[s.key]) {
       currentKey = s.key;
       break;
     }
@@ -123,14 +130,13 @@ export function jobLifecycle(i: LifecycleInput): Lifecycle {
     key: s.key,
     label: s.label,
     href: s.href,
-    state:
-      s.key === 'quoted' && !done.quoted
+    state: done[s.key]
+      ? 'done'
+      : skipped[s.key]
         ? 'skipped'
-        : done[s.key]
-          ? 'done'
-          : s.key === currentKey
-            ? 'current'
-            : 'upcoming',
+        : s.key === currentKey
+          ? 'current'
+          : 'upcoming',
   }));
 
   return { steps, next: nextMove(i, currentKey, stage), note: holdNote(i, stage) };
