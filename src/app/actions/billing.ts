@@ -18,6 +18,7 @@ import {
   listCustomersWithContacts,
   recordProjectValueChange,
   listProjectValueChanges,
+  getQuoteWithItems,
 } from '@/lib/data';
 import {
   parsePurchaseOrderForm,
@@ -32,6 +33,7 @@ import {
   type BillingSummary,
 } from '@/lib/billing';
 import { money } from '@/lib/format';
+import { blockTotals, groupQuoteLines, shownAmount } from '@/lib/quote-math';
 import { sniffUpload, UPLOAD_REFUSED } from '@/lib/upload-types';
 import { recordAudit } from '@/lib/audit';
 import type { CustomerContact, ProjectInvoiceWithFile, ProjectValueChange } from '@/lib/types';
@@ -55,6 +57,61 @@ function revalidateBilling(projectId: number) {
   revalidatePath('/projects');
   // The dashboard counts invoiced work too, so a mark made here shows up there.
   revalidatePath('/dashboard');
+}
+
+/** One customer-facing line of the quote a job was sold on, as the customer saw it. */
+export interface ProposalLine {
+  id: number;
+  description: string;
+  quantity: number;
+  unit: string | null;
+  /** The line's price as printed on the quote — its amount grown by its own markup. */
+  amount: number;
+}
+
+/**
+ * The proposal behind a job, for writing its invoice from: the quote's
+ * customer-facing lines and their total, plus any pricing options it carried.
+ * Null when the job has no quote on file.
+ */
+export interface ProposalLines {
+  quoteId: number;
+  quoteNumber: string | null;
+  base: ProposalLine[];
+  total: number;
+  options: { name: string; rows: ProposalLine[]; total: number }[];
+}
+
+/**
+ * The proposal for one job, read fresh when the billing desk opens it beside
+ * the invoice being written. The internal pricing worksheet is left out — what
+ * is being invoiced is what the customer agreed to, which is the printed lines.
+ */
+export async function listProposalLinesAction(projectId: number): Promise<ProposalLines | null> {
+  await requireBiller();
+  const project = await getProject(projectId);
+  if (!project?.quote_id) return null;
+  const quote = await getQuoteWithItems(project.quote_id);
+  if (!quote) return null;
+  const line = (it: (typeof quote.line_items)[number]): ProposalLine => ({
+    id: it.id,
+    description: it.description,
+    quantity: it.quantity,
+    unit: it.unit,
+    amount: shownAmount(it),
+  });
+  const { base, groups } = groupQuoteLines(quote.line_items);
+  return {
+    quoteId: quote.id,
+    quoteNumber: quote.quote_number,
+    base: base.map(line),
+    total: blockTotals(base).total,
+    options: groups.map((g) => ({
+      name: g.name || g.rows[0]?.description || 'Option',
+      rows: g.rows.map(line),
+      total: blockTotals(g.rows).total,
+    })),
+  };
 }
 
 /**

@@ -43,109 +43,28 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     asks the question for each in turn, and cancelling part-way sells none.
 - **Active Projects** — sold work with status (Not Started / In Progress /
   Completed), progress, value, hours logged, and due dates.
-- **Project detail** — editable status & progress, **job notes**, and a
-  per-job **time clock**. It is tabbed: Overview, Schedule, Billing, Time,
-  **Notes & Files** — what was said about the job and the paperwork that came
-  with it, since they are looked at in the same visit — and Receipts.
+- **Project detail** — two tabs. **Overview** is the job top to bottom: a
+  one-line status & progress control, the schedule (phases, publishing, the
+  hard finish date), the billing card (admins and managers), and time worked
+  with the entries a click away. **Notes, Files & Receipts** is the paperwork:
+  internal notes, crew notes, attachments and — for admins and managers — the
+  receipts. The older per-tab URLs still redirect to the right place.
   - **Completing a job completes its schedule** — marking a job **Completed**
     marks every phase on its schedule complete with it, and tells every open
-    Schedule and TV board to re-read. A finished job whose phases still read
-    "in progress" says two different things about the same week, and it is the
-    schedule that the crew, the status board and the history all read. Only
-    ever forwards: reopening a job leaves its phases where they are, since
-    which phase is actually back in progress isn't something the job's status
-    can answer.
-  - **Where the job is** — a lifecycle strip under the header (Quoted → Sold →
-    Scheduled → In Progress → Completed → Invoiced → Paid → Closed) read off
-    the facts the app already keeps, never stored, with the one obvious next
-    move as a link ("Plan the schedule", "Bill it on the desk", …). The
-    Schedule and Billing tabs each link out to the job's own row on the
-    Schedule board and the Billing desk.
+    Schedule and TV board to re-read. Only ever forwards: reopening a job
+    leaves its phases where they are.
   - **The way back** — a job opened from Billing, Schedule or Quotes carries
     where it came from, so "← Back" returns to that page with its tab, filters
     and scroll as they were, instead of to the Projects list.
-- **Billing** — the desk between "the work is finished" and "the money is in",
-  and a page that stands on its own: **opening a job's row bills it right
-  there** — its invoice ledger, its stage decisions, all of it inline — so a
-  pass down the queue never leaves the page. **Details** on any row slides the
-  whole job in from the side — schedule, billing figures, notes, time,
-  receipts, each a link into its tab — without leaving the desk; the same
-  panel opens from the Schedule board. A job can be sent straight to its row
-  with `/billing?job=<id>` (and to the board with `/schedule?job=<id>`). Marking a job **Completed** stamps
-  its completion and puts it on the billing queue; from there it moves itself
-  along as the invoices are ticked **Sent** and **Paid**.
-  - **The customer's PO, recorded before the billing** — a PO normally arrives
-    with the award, weeks before the first invoice, and a job whose PO was never
-    written down anywhere is a job that gets billed and then bounced. So it is
-    recorded against the **job** — number, what it authorizes, the day it came in
-    — from the Purchase Order card on the job's Billing tab or inline on the
-    billing desk, and every invoice raised afterwards starts out billed against
-    it. A finished job with nothing on file is flagged on the desk before anybody
-    raises an invoice, and a job invoiced past what its PO authorizes says so.
-    A job billed across two POs still overrides it per invoice — the invoice's
-    own PO is the truth for that invoice, and the job's is the default it starts
-    from. The card also carries the answer given at the sale: a PO on its way
-    reads **Awaiting PO** (and the desk says so, instead of just "none on
-    file"), and a customer who doesn't issue them reads **No PO** with the
-    contact the invoice goes to — not flagged as waiting on paperwork, because
-    it isn't. Either can be changed from the card, with the same choices.
-  - **One row per invoice**, carrying everything the desk has to answer for:
-    the invoice number, the customer's **PO number**, the **amount billed**,
-    the **date it was sent**, whether it has been paid, and the **invoice PDF**
-    that went out. Ticking Sent fills in today's date; typing a date is the
-    other way of saying it went out. The PDF lives behind the billing gate
-    rather than in the job's Files tab — an invoice is A/R paperwork.
-  - **Mark billed / mark paid, with no invoicing details** — plenty of work is
-    invoiced and collected outside this app, and a queue that demands an invoice
-    number and a send date before a finished job can leave it is a queue people
-    stop updating. One click marks every invoice on the job sent, or sent and
-    paid; a job with nothing raised against it gets one invoice for its contract
-    value, with no number and no PDF, billed against the job's PO if one is on
-    file. It writes an ordinary invoice row
-    rather than a special "billed anyway" flag, so every figure and every stage
-    follows from it exactly as if it had been typed — and the ledger is where it
-    gets a number later, or gets undone.
-  - **Left to bill** — the contract value less what has actually gone out,
-    shown on the invoice card as you type, on the job's billing card, and per
-    job and desk-wide on the Billing page. An invoice raised but not yet sent
-    still counts as left to bill, which is the honest reading.
-  - **The stage is derived, never stored** — it falls out of the job's status
-    and its invoice rows, so there is no second thing to keep in step. Tick an
-    invoice Paid on the project and the job leaves the outstanding queue by
-    itself. The stages are **Ready to Bill** (finished, nothing sent) →
-    **Invoiced** (out, money still owed) → **Paid**, plus **On Hold** and
-    **Closed**.
-  - **Aging** — a job is aged from when it was *completed*, not from the end
-    date somebody typed for the work. Billing that hasn't gone out is chased in
-    days (7 to watch, 14 is late); an invoice that's out is measured against
-    normal net-30 terms (30 / 45). Late jobs ring their badge and are counted
-    under **Needs Chasing**.
-  - **Contract vs. invoiced** — the queue calls out a job billed short of its
-    contract value, one billed *over* it (worth checking for a change order),
-    and money sitting on an invoice that was raised but never sent.
-  - **Change orders** — what a sold job is worth *does* move: extra scope, a
-    line deleted, a negotiated credit. Moving it is a deliberate act with a
-    required reason and an optional CO number, logged as history, so a job
-    answers "why is this worth more than we sold it for?" and the over-billed
-    warning above has something to check against. The job shows **sold at** next
-    to what it is worth now, and admins and managers are the only ones who can
-    move it. A job whose billing has settled — every invoice paid, or signed off
-    the desk — is locked: untick Paid, or reopen the billing, and then record the
-    change.
-  - **On Hold** — a job that shouldn't be chased (retainage, a dispute, a
-    customer waiting on paperwork) is parked with a reason, and stops being
-    counted late. The reason is required — the point of a hold is that the next
-    person through the queue knows why nobody is on it.
-  - **Close Out** — signing a job off the billing desk is a deliberate act, not
-    something the invoices imply: a fully paid job still wants a final look, and
-    a no-charge job closes with nothing raised at all. Closing is allowed with a
-    balance outstanding (a write-off has to be able to leave the queue) and the
-    page says so rather than blocking it.
-  - Admins and managers only — what every customer owes is not an employee's view,
-    which is the same line Settings draws. The desk and the job's Billing tab
-    render the same components against the same actions, so billing reads and
-    behaves identically whichever way you came at it; the job page is still
-    there for everything that isn't billing.
+- **Billing** — the list of finished jobs with billing still to go out, and the
+  means to send it from the row. Opening a job's row shows its PO (to record if
+  it is missing) and its invoice ledger (to add the invoice and the date it was
+  sent); **Proposal** on any row slides the quote's line items in from the side
+  to write the invoice from. A job stays on the list until everything it is
+  worth has gone out, then leaves on its own; jobs parked with a reason sit on
+  the **On Hold** tab. Marking a job **Completed** is what puts it on the list,
+  and `/billing?job=<id>` lands on a job's row already open. Payment is tracked
+  on the job's own billing card.
 - **Schedule** — scheduling is two steps, in two views over the same data.
   **Job Timeline** plans the *work*: each job is a set of phases carrying a
   duration in working days, who does it — our own crew as a headcount, or a
