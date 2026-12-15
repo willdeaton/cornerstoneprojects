@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { employeeWeekTimesheet } from '@/lib/data';
 import { getCompanyInfo } from '@/lib/company';
+import { IdleTimeout } from '@/components/IdleTimeout';
 import { payrollTimeZone } from '@/lib/payroll-week';
 import { PrintToolbar } from './PrintToolbar';
 import { TimesheetDocument } from './TimesheetDocument';
@@ -48,6 +49,7 @@ export default async function TimesheetPrintPage({
     <div className="min-h-screen bg-neutral-100">
       <PrintToolbar backHref="/timesheets" fileName={pdfFileName} />
       <TimesheetDocument sheet={sheet} company={company} timeZone={payrollTimeZone()} />
+      <IdleTimeout />
     </div>
   );
 }
