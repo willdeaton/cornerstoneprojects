@@ -1,10 +1,19 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { authenticate, createSession, destroySession, touchSession } from '@/lib/auth';
+import {
+  authenticate,
+  createSession,
+  destroyAllSessions,
+  destroySession,
+  getCurrentUser,
+  touchSession,
+} from '@/lib/auth';
 import { requestPasswordReset, resetPasswordWithToken } from '@/lib/password-reset';
 import { sendPasswordResetEmail } from '@/lib/email/send';
 import { appOrigin } from '@/lib/app-origin';
+import { clear, clientIp, hit, isLimited, LIMITS, retryText } from '@/lib/rate-limit';
+import { recordAudit } from '@/lib/audit';
 
 export interface LoginState {
   error?: string;
@@ -16,29 +25,59 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   if (!email || !password) {
     return { error: 'Enter your email and password.' };
   }
+
+  // Two limits: one on the address trying, one on the account being tried.
+  // The first stops a single machine guessing across every account; the
+  // second stops a crowd of machines guessing at one.
+  const ip = await clientIp();
+  const acctKey = `login:acct:${email.toLowerCase()}`;
+  const byIp = hit(`login:ip:${ip}`, LIMITS.loginPerIp);
+  if (!byIp.ok) {
+    void recordAudit({ kind: 'login_locked', email, ip, detail: { scope: 'ip' } });
+    return { error: `Too many sign-in attempts. ${retryText(byIp.retryAfterSec)}` };
+  }
+  const byAcct = isLimited(acctKey, LIMITS.loginPerAccount);
+  if (!byAcct.ok) {
+    void recordAudit({ kind: 'login_locked', email, ip, detail: { scope: 'account' } });
+    return {
+      error: `Too many failed sign-ins for this account. ${retryText(byAcct.retryAfterSec)}`,
+    };
+  }
+
   const user = await authenticate(email, password);
   if (!user) {
+    hit(acctKey, LIMITS.loginPerAccount);
+    void recordAudit({ kind: 'login_failed', email, ip });
     return { error: 'Incorrect email or password.' };
   }
+  clear(acctKey);
   await createSession(user.id);
+  void recordAudit({ kind: 'login_ok', actorId: user.id, email: user.email, ip });
   // Employees only have the time clock, so land them there directly.
   redirect(user.role === 'employee' ? '/time' : '/dashboard');
 }
 
 export async function logoutAction(): Promise<void> {
+  const me = await getCurrentUser();
   await destroySession();
+  if (me) void recordAudit({ kind: 'logout', actorId: me.id, email: me.email, ip: await clientIp() });
   redirect('/login');
 }
 
 /**
- * End the session without going anywhere: the browser's idle tracker (see
- * components/IdleTimeout.tsx) calls this and then loads the login screen
- * itself, with a note saying why when the sign-out was the timer's doing. A
- * full page load there, rather than a redirect from here, is deliberate: it
- * drops every timer and bit of client state the signed-in page was holding.
+ * Sign out of every device at once: every session this account has is ended,
+ * this one included. For a phone that went missing, or a shared computer
+ * somebody forgot to sign out of.
  */
-export async function endSessionAction(): Promise<void> {
-  await destroySession();
+export async function logoutEverywhereAction(): Promise<void> {
+  const me = await getCurrentUser();
+  if (me) {
+    await destroyAllSessions(me.id);
+    void recordAudit({ kind: 'logout_everywhere', actorId: me.id, email: me.email, ip: await clientIp() });
+  } else {
+    await destroySession();
+  }
+  redirect('/login');
 }
 
 /**
@@ -71,8 +110,25 @@ export async function forgotPasswordAction(
   const email = String(formData.get('email') ?? '').trim();
   if (!email) return { error: 'Enter your email address.' };
 
+  // Over the limit looks exactly like success from outside — the point of
+  // this form is to say nothing about which addresses exist — but no email
+  // goes out, so nobody's inbox can be flooded from here.
+  const ip = await clientIp();
+  const byIp = hit(`forgot:ip:${ip}`, LIMITS.forgotPerIp);
+  const byAcct = hit(`forgot:acct:${email.toLowerCase()}`, LIMITS.forgotPerAccount);
+  if (!byIp.ok || !byAcct.ok) {
+    void recordAudit({
+      kind: 'password_reset_refused',
+      email,
+      ip,
+      detail: { reason: 'rate_limited', scope: byIp.ok ? 'account' : 'ip' },
+    });
+    return { sent: true };
+  }
+
   try {
     const req = await requestPasswordReset(email);
+    void recordAudit({ kind: 'password_reset_requested', email, ip, targetId: req?.user.id ?? null });
     if (req) {
       const origin = await appOrigin();
       const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(req.token)}`;
@@ -109,8 +165,25 @@ export async function resetPasswordAction(
   if (!password || !confirm) return { error: 'Enter and confirm your new password.' };
   if (password !== confirm) return { error: 'Passwords do not match.' };
 
+  const ip = await clientIp();
+  const byIp = hit(`reset:ip:${ip}`, LIMITS.resetPerIp);
+  if (!byIp.ok) {
+    void recordAudit({ kind: 'password_reset_refused', ip, detail: { reason: 'rate_limited' } });
+    return { error: `Too many attempts. ${retryText(byIp.retryAfterSec)}` };
+  }
+
   const result = await resetPasswordWithToken(token, password);
-  if (!result.ok) return { error: result.error };
+  if (!result.ok) {
+    void recordAudit({ kind: 'password_reset_refused', ip, detail: { reason: result.error } });
+    return { error: result.error };
+  }
+  void recordAudit({
+    kind: 'password_reset_completed',
+    actorId: result.userId,
+    targetId: result.userId,
+    email: result.email,
+    ip,
+  });
 
   redirect('/login?reset=1');
 }

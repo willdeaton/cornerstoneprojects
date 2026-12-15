@@ -41,6 +41,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ kind: st
       'Content-Type': logo.mime,
       'Content-Length': String(logo.bytes.length),
       ETag: etag,
+      // A logo is a picture. Opened in a tab of its own it gets no script and
+      // no origin — which matters for SVG, the one image format that can
+      // carry both.
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'self'",
+      'Content-Disposition': 'inline',
       // A versioned URL never changes meaning; an unversioned one is re-checked.
       'Cache-Control': versioned
         ? 'public, max-age=31536000, immutable'

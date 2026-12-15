@@ -391,7 +391,8 @@ Open http://localhost:3000. The tables are created and **seeded on first run**.
 If `DATABASE_URL` is unset, the app falls back to
 `postgresql://postgres:postgres@localhost:5432/cornerstone` for local dev.
 Connections to non-local hosts use SSL automatically (set `PGSSL=false` to
-disable, or `PGSSL=true` to force it).
+disable, or `PGSSL=true` to force it); see **Security** below for verifying
+the server's certificate.
 
 ### Admin login (staging / production)
 
@@ -401,26 +402,61 @@ Set the admin account on the app service with environment variables (see
 | Variable         | Required | Meaning                                                   |
 | ---------------- | -------- | --------------------------------------------------------- |
 | `ADMIN_EMAIL`    | yes      | Login email (the username on the sign-in screen)          |
-| `ADMIN_PASSWORD` | yes      | Login password, at least 6 characters                     |
+| `ADMIN_PASSWORD` | yes      | Login password: 12+ characters, nothing common            |
 | `ADMIN_NAME`     | no       | Display name for the account (default `Administrator`)    |
+| `ADMIN_RESET`    | no       | `true` for one boot: force the account back to this password and the admin role (ends its sessions). Unset it afterwards. |
 
-On every boot the app makes sure this account exists as an active admin: it is
-created on a fresh database, and on an already-seeded database the password is
-reset to `ADMIN_PASSWORD` and the role forced to admin. The env vars are the
-source of truth, so a password changed in the UI only lasts until the next
-restart — change the variable instead. Leave both unset to skip this entirely.
+The account is created the first time the app boots against a database that
+doesn't have it. After that it is left alone: change the password in the app
+(or by the emailed reset link), and the change sticks. `ADMIN_RESET=true` is
+the recovery path for the day the only admin is locked out.
 
-### Default logins (local dev only — change these!)
+### Default logins (local dev only)
 
-Used when `ADMIN_EMAIL` / `ADMIN_PASSWORD` are not set at first run:
+Outside production, an empty database gets the demo data and these logins
+(`SEED_DEMO_DATA=false` turns that off). In production the demo set is never
+seeded unless `SEED_DEMO_DATA=true`; a fresh production database holds exactly
+one account, the admin from the variables above.
 
-| Role     | Email                    | Password         |
-| -------- | ------------------------ | ---------------- |
-| Admin    | wdeaton@dlomgroup.com    | `cornerstone2026`|
-| Employee | mike@dlomgroup.com       | `welcome123`     |
-| Employee | dave@dlomgroup.com       | `welcome123`     |
+| Role     | Email                    | Password               |
+| -------- | ------------------------ | ---------------------- |
+| Admin    | wdeaton@dlomgroup.com    | `cornerstone-dev-2026` |
+| Employee | mike@dlomgroup.com       | `welcome-dev-2026`     |
+| Employee | dave@dlomgroup.com       | `welcome-dev-2026`     |
 
-Sign in as the admin, go to **Users**, and reset these passwords right away.
+Used only when `ADMIN_EMAIL` / `ADMIN_PASSWORD` are not set at first run.
+
+### Security
+
+- **Passwords** are 12+ characters, and the app refuses the common ones and
+  anything built from the account's email. Every place a password is set
+  applies the same rule.
+- **Sign-in is rate limited**: 8 failed attempts lock an account for 15
+  minutes, and one address gets 40 attempts in that time. "Forgot password"
+  sends at most 3 emails an hour per address, and always looks the same from
+  outside, so it can't be used to find out which emails are registered.
+- **Idle sessions** end after 20 minutes (see Users & Auth above), and **Sign
+  out of all devices** in the sidebar ends every session an account has.
+- **Admin accounts are admins' alone to touch.** A manager can add and manage
+  employees and other managers, but cannot create an admin, reset an admin's
+  password, or change, deactivate or delete an admin account.
+- **Uploads are typed from their bytes**, not from the browser's claim. Only
+  PDFs, photos, Office documents, CSV and text are kept, and only images and
+  PDFs are ever shown in the page; everything else downloads. Files are served
+  with `nosniff` and a sandboxing policy.
+- **Security headers** on every response: a Content Security Policy that keeps
+  scripts, connections and frames to this origin, `X-Frame-Options: DENY`,
+  `Referrer-Policy`, `Permissions-Policy`, and HSTS in production.
+- **Activity log** under **Settings → Activity Log**: sign-ins, failed
+  attempts, lockouts, password resets and every change to an account, with the
+  address it came from.
+- **Database TLS** is encrypted to any non-local host; give the app the CA
+  (`PGSSL_CA` or `PGSSLROOTCERT`) or set `PGSSL_VERIFY=true` for a publicly
+  issued certificate and the server is verified too. Until then the log says
+  so at boot. See `.env.example`.
+- **No secrets in the database.** The email provider key is read from
+  `SENDGRID_API_KEY`; the old SMTP password column is wiped and no longer
+  written.
 
 ## Production
 

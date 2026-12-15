@@ -1,4 +1,5 @@
 import 'server-only';
+import { readFileSync } from 'node:fs';
 import { Client, Pool, types } from 'pg';
 import { ensureSeed } from './seed';
 import { ensureAdminAccount } from './admin-account';
@@ -34,11 +35,55 @@ function needsSsl(url: string): boolean {
   return !/localhost|127\.0\.0\.1/.test(url) || process.env.PGSSL === 'true';
 }
 
+/*
+ * TLS to the database.
+ *
+ * Encrypted whenever the host is not local. Whether the server's certificate
+ * is also *verified* depends on what the operator gave us:
+ *   - PGSSL_CA        : the CA certificate itself, PEM text (newlines may be
+ *                       written as \n, as platform env editors tend to need)
+ *   - PGSSLROOTCERT   : a path to that PEM file (libpq's own variable)
+ *   - sslmode=verify-full in DATABASE_URL, or PGSSL_VERIFY=true: verify
+ *                       against the system's trusted CAs (right for a provider
+ *                       whose certificate is publicly issued)
+ * With none of those the connection is encrypted but the certificate is
+ * taken on trust, which is how most hosted Postgres (Railway included, with
+ * its self-signed certificate) comes out of the box. It is said once in the
+ * log so nobody mistakes it for verified.
+ */
+type SslConfig = { ca?: string; rejectUnauthorized: boolean } | undefined;
+
+let warnedUnverified = false;
+function sslConfig(url: string): SslConfig {
+  if (!needsSsl(url)) return undefined;
+
+  let ca = (process.env.PGSSL_CA ?? '').trim().replace(/\\n/g, '\n');
+  if (!ca && process.env.PGSSLROOTCERT) {
+    try {
+      ca = readFileSync(process.env.PGSSLROOTCERT, 'utf8');
+    } catch (err) {
+      console.error(`[db] could not read PGSSLROOTCERT (${process.env.PGSSLROOTCERT}):`, err);
+    }
+  }
+  if (ca) return { ca, rejectUnauthorized: true };
+  if (/sslmode=verify-full/.test(url) || process.env.PGSSL_VERIFY === 'true') {
+    return { rejectUnauthorized: true };
+  }
+  if (!warnedUnverified) {
+    warnedUnverified = true;
+    console.warn(
+      '[db] TLS to Postgres is encrypted but the server certificate is not verified. ' +
+        'Give the CA with PGSSL_CA or PGSSLROOTCERT, or set PGSSL_VERIFY=true for a publicly issued certificate.'
+    );
+  }
+  return { rejectUnauthorized: false };
+}
+
 function createPool(): Pool {
   const url = process.env.DATABASE_URL || DEFAULT_URL;
   return new Pool({
     connectionString: url,
-    ssl: needsSsl(url) ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig(url),
     max: 10,
   });
 }
@@ -55,7 +100,7 @@ export function createListenerClient(): Client {
   const url = process.env.DATABASE_URL || DEFAULT_URL;
   return new Client({
     connectionString: url,
-    ssl: needsSsl(url) ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig(url),
   });
 }
 
@@ -688,6 +733,28 @@ Your City, ST 00000',
       via TEXT NOT NULL DEFAULT 'app' CHECK (via IN ('app','email')),
       PRIMARY KEY (user_id, week_start)
     );
+    -- The legacy SMTP secret is never read (delivery is the provider's HTTP
+    -- API, keyed from the environment), so nothing is lost by not keeping a
+    -- password in the database. Wiped once here; the settings code no longer
+    -- writes it.
+    UPDATE email_settings SET smtp_password = NULL, smtp_user = NULL
+     WHERE smtp_password IS NOT NULL OR smtp_user IS NOT NULL;
+
+    -- The audit log. See lib/audit.ts. Append-only; actor and target are
+    -- kept as plain ids (no FK) so deleting a user keeps what was done to and
+    -- by them on the record.
+    CREATE TABLE IF NOT EXISTS auth_events (
+      id        SERIAL PRIMARY KEY,
+      at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      kind      TEXT NOT NULL,
+      actor_id  INTEGER,
+      target_id INTEGER,
+      email     TEXT,
+      ip        TEXT,
+      detail    JSONB
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_events_at ON auth_events(at DESC);
+
     CREATE TABLE IF NOT EXISTS time_approval_tokens (
       token_hash TEXT PRIMARY KEY,
       manager_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

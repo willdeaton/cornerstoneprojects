@@ -32,6 +32,8 @@ import {
   type BillingSummary,
 } from '@/lib/billing';
 import { money } from '@/lib/format';
+import { sniffUpload, UPLOAD_REFUSED } from '@/lib/upload-types';
+import { recordAudit } from '@/lib/audit';
 import type { CustomerContact, ProjectInvoiceWithFile, ProjectValueChange } from '@/lib/types';
 
 /**
@@ -216,8 +218,17 @@ export async function uploadInvoicePdfAction(
   if (!(file instanceof File) || file.size === 0) return { error: 'Choose a file to attach.' };
   if (file.size > MAX_PDF_BYTES) return { error: 'The invoice file must be under 10 MB.' };
 
-  const mime = file.type || 'application/octet-stream';
   const buf = Buffer.from(await file.arrayBuffer());
+  const kind = sniffUpload(buf, file.name || '');
+  if (!kind) {
+    void recordAudit({
+      kind: 'upload_refused',
+      actorId: user.id,
+      detail: { filename: file.name || 'invoice', claimed: file.type || null },
+    });
+    return { error: UPLOAD_REFUSED };
+  }
+  const mime = kind.mime;
   await setInvoiceFile({
     invoice_id: invoiceId,
     filename: file.name || 'invoice.pdf',
