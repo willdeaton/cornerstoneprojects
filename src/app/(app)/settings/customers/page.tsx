@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { customerActivityKey, listCustomerActivity, listCustomersWithContacts } from '@/lib/data';
 import { mainContact } from '@/lib/customers';
+import { PageHeader } from '@/components/ui';
 import { ListMemory } from '@/components/ListMemory';
 import { CustomersTable, type CustomerRow } from './CustomersTable';
 
@@ -49,18 +50,14 @@ export default async function CustomersSettingsPage() {
     <div>
       {/* Remembers the filters + scroll offset so "← Customers" lands here. */}
       <ListMemory listKey="customers" />
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h2 className="brand-heading text-xl text-brand-ink">Customers</h2>
-          <p className="mt-1 max-w-xl text-sm text-brand-gray">
-            Every customer on the books — the same list the quote builder&apos;s customer picker
-            and the schedule&apos;s site cards read from.
-          </p>
-        </div>
-        <Link href="/settings/customers/new" className="btn-primary shrink-0">
+      <PageHeader
+        title="Customers"
+        subtitle="Every customer on the books — the same list the quote builder's customer picker and the schedule's site cards read from."
+      >
+        <Link href="/settings/customers/new" className="btn-primary">
           New Customer
         </Link>
-      </div>
+      </PageHeader>
       <CustomersTable rows={rows} />
     </div>
   );

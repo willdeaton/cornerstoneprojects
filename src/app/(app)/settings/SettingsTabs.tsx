@@ -17,6 +17,10 @@ const SUBTITLES: Record<string, string> = {
  */
 export function SettingsTabs() {
   const pathname = usePathname();
+  // The Customers pages carry their own header and are reached from the
+  // sidebar's Data flyout, so the group header and tab strip would only
+  // repeat that menu above them.
+  if (pathname === '/settings/customers' || pathname.startsWith('/settings/customers/')) return null;
   const group = SETTINGS_GROUPS.find((g) => groupActive(g, pathname)) ?? SETTINGS_GROUP;
   return (
     <>
