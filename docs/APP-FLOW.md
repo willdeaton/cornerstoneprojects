@@ -78,6 +78,17 @@ when the real role is `admin`, and only for `manager`/`employee`.
 Auth itself is a plain httpOnly session cookie (`cs_session`) → `sessions` row →
 user, 30-day expiry, bcrypt password hashes.
 
+**Idle sign-out** — 20 minutes without input signs the person out, with a
+"still there?" dialog for the last minute (`src/components/IdleTimeout.tsx`,
+numbers in `src/lib/session-policy.ts`). The last moment of activity is kept in
+localStorage so every tab of the app shares it. The browser reports activity to
+the server (`touchSessionAction` → `sessions.last_active_at`) at most once a
+minute, and `getCurrentUser()` refuses a session idle past the limit plus a
+two-minute grace — so a closed laptop or a stopped tab cannot keep a session
+alive. Background re-reads (the live schedule) deliberately don't count as
+activity. The `/tv` board, which nobody touches, keeps itself alive while it is
+on a visible screen (`KeepSessionAlive`).
+
 ## The sections, and what's in each
 
 ### Dashboard `/dashboard`
@@ -103,8 +114,10 @@ markup rate) and `quote_line_items` carries three *kinds* of row:
 
 **Quote builder** (`QuoteBuilder.tsx`, the largest component in the app) edits
 all of this in one screen, pulls customers/contacts/units/categories/price-book
-items from the Settings catalogs, and offers to save new worksheet rows *back*
-into the price book on save. Money math lives in `src/lib/quote-math.ts` — markup
+items from the Data catalogs, and offers to save new worksheet rows *back*
+into the price book on save. A customer **and a contact** are required; the
+contact picker opens with an **Add new contact** row at the top so one can be
+created without leaving the quote. Money math lives in `src/lib/quote-math.ts` — markup
 is **per line**, rounded to cents so the printed total always equals the sum of
 the printed lines. There is no tax.
 
@@ -112,14 +125,37 @@ the printed lines. There is no tax.
 from Settings). Quote files can be attached for internal reference only, and are
 never printed.
 
-**The hand-off**: marking a quote **Sold** calls `convertQuoteToProject()` — one
+**Change history** (`quote_versions`, `src/lib/quote-history.ts`). The quotes
+row only ever holds the latest state, so every save that changes something
+writes one version row: a JSONB snapshot of the header and line items (built by
+Postgres from the rows — `QUOTE_SNAPSHOT_SQL` in `db.ts` — so the app's
+snapshots and the migration's backfilled baseline are the same shape), plus a
+one-line `summary` and a field-by-field `changes` list computed at write time
+by `diffQuoteVersions`. The diff leads with the total, then the three line
+groups (customer-facing, worksheet, option lines) as a multiset so a reorder
+never reads as every line changing, then the header fields. A save that
+changes nothing writes nothing. Version 1 is the quote as created, or — for
+quotes older than the table — as it stood when tracking began (backfilled by
+the migration, and lazily on first edit for quotes seeded afterwards). The
+builder's **Change History** card lists versions newest first;
+`/quotes/[id]/versions/[version]` renders a snapshot through the same
+`QuoteDocument` the print page uses, with prev/next and a PDF download.
+
+**The hand-off**: marking a quote **Sold** first asks the PO question
+(`MarkSoldDialog`, fields shared with the job's PO card via
+`PurchaseOrderFields`, parsed by `src/lib/purchase-order.ts`): **received**
+with the number, **awaiting** one on its way, or **none** with a billing
+contact — picked from the customer's contacts, added inline, or typed when the
+customer isn't on the books. Then `convertQuoteToProject(id, po)` runs — one
 transaction that inserts a `projects` row (carrying quote number, customer,
-name, category, bid value, and a site address taken from the quote's project
-location or the customer's address), flips the quote to `sold`, and commits. It
-also queues the job for that day's sold-work digest. This is the *only* bridge
+name, category, bid value, a site address taken from the quote's project
+location or the customer's address, and the PO answer: `po_status`, the PO
+fields, `billing_contact_*`), flips the quote to `sold`, and commits. It also
+queues the job for that day's sold-work digest. This is the *only* bridge
 between the two halves of the app. Conversion is guarded on the quote still
 being undecided (open or awaiting response), so a quote reopened and sold a
-second time can't leave two jobs behind it.
+second time can't leave two jobs behind it. The bulk Mark Sold asks the same
+question once per quote before converting any of them.
 
 **Quote stages**: `open` (being worked up) → `awaiting_response` (sent to the
 customer, waiting on their answer) → `sold` or `lost`. Open and awaiting
@@ -279,7 +315,12 @@ value, one billed **over** it (worth checking for a change order), and money
 raised on an invoice that was never actually sent. And two PO flags, which are
 about paperwork rather than money: a finished job with **no customer PO on
 file** — not waiting on somebody to raise the invoice, waiting on the document
-that lets it go out — and a job invoiced past what its PO authorizes.
+that lets it go out — and a job invoiced past what its PO authorizes. The
+first flag reads **Awaiting customer PO** when the sale said one is coming,
+and is not raised at all on a job sold as **No PO**: that job bills to the
+contact recorded on it (`billing_contact_*`), and `awaitingPurchaseOrder()`
+knows the difference. `po_status` is NULL on jobs sold before the question
+existed, and those read exactly as before.
 
 **Left to bill** — contract value less what has actually gone out — is shown per
 job and totalled desk-wide. It is wider than the short-billed variance on
@@ -482,15 +523,16 @@ time from the same email. A settings-table run-lock keyed by the week's Monday
 means exactly one worker sends, even across restarts; the claim is released if
 nothing actually went out, so a failed Monday retries.
 
-### Settings `/settings` — admins & managers only
-Two flyout groups:
+### Settings & Data `/settings/…` — admins & managers only
+Two sidebar flyouts, each listing its pages (both are served by the `/settings`
+layout, which titles the page after whichever group it falls in):
 
-- **System Settings** — **Company** (name, address, phone, email, website, logos
+- **Settings** — **Company** (name, address, phone, email, website, logos
   and default quote terms, all shown on customer-facing PDFs), **Email** (sender
-  identity), **Users**.
-- **Data** — **Customers**, **Subcontractors**, **Pricing** (the price book,
-  plus units and categories), **Non-Working Days** (holidays that drop out of
-  every duration calculation), **Backup**.
+  identity), **Users**, **Backup**.
+- **Data** — **Customers** (+ named contacts, feeding the quote picker),
+  **Subcontractors**, **Pricing** (the price book, plus units and categories),
+  **Non-Working Days** (holidays that drop out of every duration calculation).
 
 **Customers** (`/settings/customers`) is a list page and a page per customer.
 The list (`CustomersTable.tsx`) is one row per `customers` record with its main

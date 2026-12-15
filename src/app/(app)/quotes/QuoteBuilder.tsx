@@ -17,6 +17,7 @@ import type {
   QuoteLineItem,
   QuoteWithItems,
   QuoteFile,
+  QuoteVersion,
   CustomerWithContacts,
   CustomerContact,
   PricingItem,
@@ -32,6 +33,7 @@ import {
 } from '@/app/actions/quotes';
 import type { QuoteSyncState } from '@/lib/quote-sync';
 import { QuoteRevisionDialog } from '@/components/quotes/QuoteRevisionDialog';
+import { QuoteHistory } from '@/components/quotes/QuoteHistory';
 import { ABBREVIATION_LENGTH, normalizeAbbreviation, quoteNumberBase } from '@/lib/quote-number';
 import { customerBillingAddress, customerFullAddress } from '@/lib/customers';
 import { quickAddPricingItemAction, quickAddCustomerAction, quickAddContactAction } from '@/app/actions/catalog';
@@ -319,7 +321,9 @@ export function QuoteBuilder({
   defaultTerms = '',
   currentUserName = '',
   quoteFiles = [],
+  versions = [],
   initialSaved = false,
+  initialHistoryOpen = false,
 }: {
   quote?: QuoteWithItems;
   customers?: CustomerWithContacts[];
@@ -330,8 +334,12 @@ export function QuoteBuilder({
   /** Name of the signed-in user — pre-fills Prepared By on new quotes. */
   currentUserName?: string;
   quoteFiles?: QuoteFile[];
+  /** The quote's saved versions, newest first, for the Change History card. */
+  versions?: QuoteVersion[];
   /** Start in the just-saved state — set when arriving from a new-quote save. */
   initialSaved?: boolean;
+  /** Open the Change History card on arrival — set from the Version History link. */
+  initialHistoryOpen?: boolean;
 }) {
   const router = useRouter();
   // Closing the builder returns to the quotes list the user came from — same
@@ -362,13 +370,13 @@ export function QuoteBuilder({
     setBadPricing(new Set());
     setBadDisplay(new Set());
   }
-  // Collapsible cards. Line Items — the heart of the quote — starts open; the
-  // supporting cards start collapsed so the form opens on the work that matters.
-  // Collapsing only hides the inputs on screen, it never changes what gets saved.
-  const [pricingOpen, setPricingOpen] = useState(false);
-  const [lineItemsOpen, setLineItemsOpen] = useState(true);
+  // Collapsible supporting cards — they start collapsed so the form opens on
+  // the work that matters. Line Items and the Pricing Worksheet are always
+  // open: they are the quote. Collapsing only hides the inputs on screen, it
+  // never changes what gets saved.
   const [termsOpen, setTermsOpen] = useState(false);
   const [internalOpen, setInternalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(initialHistoryOpen);
 
   // Price book, unit list, and category list are held in state so quick-adds
   // (a new price-book entry, unit, or category) show up immediately without a
@@ -918,6 +926,7 @@ export function QuoteBuilder({
   /** Shared header validation for both save paths. Returns an error or null. */
   function validateHeader(): string | null {
     if (!header.customer.trim()) return 'Customer is required.';
+    if (!header.customer_contact.trim()) return 'Contact is required.';
     if (!quote && !header.quote_number.trim()) return 'Quote # is required.';
     if (!header.project_name.trim()) return 'Project / Description is required.';
     return null;
@@ -1122,6 +1131,7 @@ export function QuoteBuilder({
         setSaving(false);
         setSavedSnapshot(snapshot);
         setHasSavedInPlace(true);
+        router.refresh();
         // A dropped line still gets said, under the dialog rather than
         // instead of it: both are true, and the one about the job is the
         // one that can't wait.
@@ -1159,6 +1169,9 @@ export function QuoteBuilder({
         // longer reads as having unsaved edits, and flip Cancel → Close.
         setSavedSnapshot(snapshot);
         setHasSavedInPlace(true);
+        // The save may have written a new version; re-read the page's server
+        // data so the Change History card shows it. Form state is untouched.
+        router.refresh();
       }
     } catch (err) {
       // NEXT_REDIRECT is thrown on success — let it bubble to navigate.
@@ -1246,7 +1259,7 @@ export function QuoteBuilder({
             />
           </div>
           <div>
-            <label className="label">Contact</label>
+            <label className="label">Contact *</label>
             <Combobox
               value={contactSelValue}
               options={contactOptions}
@@ -1254,7 +1267,10 @@ export function QuoteBuilder({
               onAddNew={
                 selectedCustomer ? (typed) => openAdd('contact', typed) : undefined
               }
-              addNewLabel={(typed) => `Add “${typed}” as new contact`}
+              // The add row sits at the top of the list as soon as the field is
+              // opened, so a new contact is one click away without typing first.
+              pinAddNew
+              addNewLabel={(typed) => (typed ? `Add “${typed}” as new contact` : 'Add new contact')}
               placeholder={
                 selectedCustomer || customerSelValue === '__current__'
                   ? 'Search contacts…'
@@ -1385,257 +1401,213 @@ export function QuoteBuilder({
       {/* Customer-facing line items — shown on the PDF. Pricing options live
           here too: each is a named group of these same lines. */}
       <div className="card p-5">
+        <h2 className="brand-heading text-sm text-brand-ink">Line Items</h2>
+        <p className="mb-4 mt-1 text-xs text-brand-gray">
+          What the customer sees on the quote — a description, price, and markup per line. Markup
+          is folded into the line price on the PDF; the customer only sees the marked-up total.
+        </p>
+
+        <LineItemTable
+          entries={baseEntries}
+          canRemove={baseEntries.length > 1}
+          invalid={badDisplay}
+          onChange={updateDisplay}
+          onMove={moveDisplay}
+          onRemove={removeDisplay}
+        />
+
         <button
           type="button"
-          className="flex items-center gap-2 text-left"
-          onClick={() => setLineItemsOpen((o) => !o)}
-          aria-expanded={lineItemsOpen}
+          className="mt-2 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
+          onClick={() => addDisplay(null)}
         >
-          <span className="text-brand-gray transition-transform">{lineItemsOpen ? '▾' : '▸'}</span>
-          <h2 className="brand-heading text-sm text-brand-ink">Line Items</h2>
+          + Add Line
         </button>
-        {lineItemsOpen ? (
-          <>
-            <p className="mb-4 mt-1 text-xs text-brand-gray">
-              What the customer sees on the quote — a description, price, and markup per line. Markup
-              is folded into the line price on the PDF; the customer only sees the marked-up total.
-            </p>
 
-            <LineItemTable
-              entries={baseEntries}
-              canRemove={baseEntries.length > 1}
-              invalid={badDisplay}
-              onChange={updateDisplay}
-              onMove={moveDisplay}
-              onRemove={removeDisplay}
-            />
+        {showBaseTotal && (
+          <TotalsPanel rows={baseEntries.map((e) => e.row)} label="Total" explain />
+        )}
+
+        {/* Pricing options — each one priced on its own, never added together */}
+        {optionBlocks.map((block, bi) => (
+          // Keyed by position, not by name, so renaming doesn't remount the
+          // name input mid-keystroke.
+          <div key={bi} className="mt-6 rounded-xl border border-black/10 bg-black/[0.02] p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-brand-gray">
+                Option
+              </span>
+              <input
+                className="input flex-1 min-w-[12rem] font-semibold"
+                value={block.key}
+                onChange={(e) => renameOptionGroup(block.key, e.target.value)}
+                placeholder="2026 Pricing (projected material increase)"
+                aria-label="Option name"
+              />
+              <div className="flex items-center gap-1 text-brand-gray">
+                <button type="button" aria-label="Move option up" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => moveOptionGroup(block.key, -1)} disabled={bi === 0}>↑</button>
+                <button type="button" aria-label="Move option down" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => moveOptionGroup(block.key, 1)} disabled={bi === optionBlocks.length - 1}>↓</button>
+                <button type="button" aria-label="Remove option" className="rounded p-1 text-red-600 hover:bg-red-50" onClick={() => removeOptionGroup(block.key)}>✕</button>
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <LineItemTable
+                entries={block.entries}
+                canRemove
+                onChange={updateDisplay}
+                onMove={moveDisplay}
+                onRemove={removeDisplay}
+              />
+            </div>
 
             <button
               type="button"
               className="mt-2 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
-              onClick={() => addDisplay(null)}
+              onClick={() => addDisplay(block.key)}
             >
-              + Add Line
+              + Add Line to this option
             </button>
 
-            {showBaseTotal && (
-              <TotalsPanel rows={baseEntries.map((e) => e.row)} label="Total" explain />
-            )}
+            {/* Just "Total" — the option's name is already on the input above it. */}
+            <TotalsPanel rows={block.entries.map((e) => e.row)} label="Total" />
+          </div>
+        ))}
 
-            {/* Pricing options — each one priced on its own, never added together */}
-            {optionBlocks.map((block, bi) => (
-              // Keyed by position, not by name, so renaming doesn't remount the
-              // name input mid-keystroke.
-              <div key={bi} className="mt-6 rounded-xl border border-black/10 bg-black/[0.02] p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-brand-gray">
-                    Option
-                  </span>
-                  <input
-                    className="input flex-1 min-w-[12rem] font-semibold"
-                    value={block.key}
-                    onChange={(e) => renameOptionGroup(block.key, e.target.value)}
-                    placeholder="2026 Pricing (projected material increase)"
-                    aria-label="Option name"
-                  />
-                  <div className="flex items-center gap-1 text-brand-gray">
-                    <button type="button" aria-label="Move option up" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => moveOptionGroup(block.key, -1)} disabled={bi === 0}>↑</button>
-                    <button type="button" aria-label="Move option down" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => moveOptionGroup(block.key, 1)} disabled={bi === optionBlocks.length - 1}>↓</button>
-                    <button type="button" aria-label="Remove option" className="rounded p-1 text-red-600 hover:bg-red-50" onClick={() => removeOptionGroup(block.key)}>✕</button>
-                  </div>
-                </div>
-
-                <div className="mt-3">
-                  <LineItemTable
-                    entries={block.entries}
-                    canRemove
-                    onChange={updateDisplay}
-                    onMove={moveDisplay}
-                    onRemove={removeDisplay}
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  className="mt-2 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
-                  onClick={() => addDisplay(block.key)}
-                >
-                  + Add Line to this option
-                </button>
-
-                {/* Just "Total" — the option's name is already on the input above it. */}
-                <TotalsPanel rows={block.entries.map((e) => e.row)} label="Total" />
-              </div>
-            ))}
-
-            <button
-              type="button"
-              className="mt-4 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
-              onClick={addOptionGroup}
-            >
-              + Add Pricing Option
-            </button>
-            <p className="mt-2 text-xs text-brand-gray">
-              A pricing option is an alternative the customer picks between (e.g. “2025 Pricing”,
-              “2026 Pricing”). Each option is priced from its own lines and is{' '}
-              <span className="font-semibold">
-                never added into the Total above or into another option
-              </span>
-              .
-            </p>
-          </>
-        ) : (
-          <p className="mt-1 text-xs text-brand-gray">
-            Collapsed
-            {showBaseTotal && (
-              <>
-                {' · '}Total{' '}
-                <span className="font-semibold text-brand-ink">
-                  {money(baseTotals.total, { cents: true })}
-                </span>
-              </>
-            )}
-            {optionBlocks.length > 0 && (
-              <> · {optionBlocks.length} pricing option{optionBlocks.length === 1 ? '' : 's'}</>
-            )}
-          </p>
-        )}
+        <button
+          type="button"
+          className="mt-4 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
+          onClick={addOptionGroup}
+        >
+          + Add Pricing Option
+        </button>
+        <p className="mt-2 text-xs text-brand-gray">
+          A pricing option is an alternative the customer picks between (e.g. “2025 Pricing”,
+          “2026 Pricing”). Each option is priced from its own lines and is{' '}
+          <span className="font-semibold">
+            never added into the Total above or into another option
+          </span>
+          .
+        </p>
       </div>
 
       {/* Internal pricing worksheet — not shown on the PDF */}
       <div className="card p-5">
+        <h2 className="brand-heading text-sm text-brand-ink">Pricing Worksheet</h2>
+        <p className="mb-4 mt-1 text-xs text-brand-gray">
+          Internal cost breakdown — <span className="font-semibold">not shown on the quote PDF</span>. Pick a saved
+          price from the Description dropdown, or type your own — when you save you&apos;ll be asked
+          whether to add any new prices to your pricing list. Then enter what the customer sees in Line Items above.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[880px] text-sm">
+            <thead>
+              <tr className="border-b border-black/5 text-left text-xs uppercase tracking-wide text-brand-gray">
+                <th className="px-2 py-2 font-semibold">Description</th>
+                <th className="px-2 py-2 font-semibold w-44">Type</th>
+                <th className="px-2 py-2 font-semibold w-20">Qty</th>
+                <th className="px-2 py-2 font-semibold w-24">Unit</th>
+                <th className="px-2 py-2 font-semibold w-32">Unit Price</th>
+                <th className="px-2 py-2 text-right font-semibold w-28">Amount</th>
+                <th className="px-2 py-2 w-24" />
+              </tr>
+            </thead>
+            <tbody>
+              {pricingRows.map((r, i) => (
+                <tr
+                  key={i}
+                  className={`border-b border-black/5 last:border-0 align-top ${
+                    badPricing.has(i) ? 'bg-red-50/60' : ''
+                  }`}
+                >
+                  <td className="px-2 py-2">
+                    <input
+                      className={`input ${badPricing.has(i) ? 'ring-1 ring-red-400' : ''}`}
+                      aria-invalid={badPricing.has(i) || undefined}
+                      list="qb-pricebook"
+                      value={r.description}
+                      onChange={(e) => applyPriceBook(i, e.target.value)}
+                      placeholder="Carpet tile, adhesive, labor …"
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <select
+                      className="input"
+                      value={r.cost_type}
+                      onChange={(e) => updatePricing(i, { cost_type: e.target.value })}
+                    >
+                      <option value="">— Select —</option>
+                      {COST_TYPES.map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                      {/* Keep an unexpected stored value selectable instead of dropping it. */}
+                      {r.cost_type && !COST_TYPES.includes(r.cost_type as (typeof COST_TYPES)[number]) && (
+                        <option value={r.cost_type}>{r.cost_type}</option>
+                      )}
+                    </select>
+                  </td>
+                  <td className="px-2 py-2">
+                    <input className="input" inputMode="decimal" value={r.quantity} onChange={(e) => updatePricing(i, { quantity: e.target.value })} />
+                  </td>
+                  <td className="px-2 py-2">
+                    <UnitSelect
+                      units={units}
+                      value={r.unit}
+                      onChange={(label) => updatePricing(i, { unit: label })}
+                      onUnitAdded={(u) => setUnits((us) => [...us, u])}
+                    />
+                  </td>
+                  <td className="px-2 py-2">
+                    <input
+                      className="input"
+                      inputMode="decimal"
+                      value={r.unit_price}
+                      onChange={(e) => updatePricing(i, { unit_price: e.target.value })}
+                      placeholder="0.00"
+                    />
+                  </td>
+                  <td className="px-2 py-2 text-right font-semibold text-brand-ink whitespace-nowrap">
+                    {money(num(r.quantity) * num(r.unit_price), { cents: true })}
+                  </td>
+                  <td className="px-2 py-2">
+                    <div className="flex items-center justify-end gap-1 text-brand-gray">
+                      <button type="button" aria-label="Move up" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => movePricing(i, -1)} disabled={i === 0}>↑</button>
+                      <button type="button" aria-label="Move down" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => movePricing(i, 1)} disabled={i === pricingRows.length - 1}>↓</button>
+                      <button type="button" aria-label="Remove" className="rounded p-1 text-red-600 hover:bg-red-50 disabled:opacity-30" onClick={() => removePricing(i)} disabled={pricingRows.length === 1}>✕</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <datalist id="qb-pricebook">
+            {pricingItems.map((p) => (
+              <option key={p.id} value={p.description}>
+                {p.unit_price
+                  ? `${money(p.unit_price, { cents: true })}${p.unit ? `/${p.unit}` : ''}`
+                  : ''}
+              </option>
+            ))}
+          </datalist>
+        </div>
+
         <button
           type="button"
-          className="flex items-center gap-2 text-left"
-          onClick={() => setPricingOpen((o) => !o)}
-          aria-expanded={pricingOpen}
+          className="mt-2 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
+          onClick={addPricing}
         >
-          <span className="text-brand-gray transition-transform">{pricingOpen ? '▾' : '▸'}</span>
-          <h2 className="brand-heading text-sm text-brand-ink">Pricing Worksheet</h2>
+          + Add Item
         </button>
-        {pricingOpen ? (
-          <>
-            <p className="mb-4 mt-1 text-xs text-brand-gray">
-              Internal cost breakdown — <span className="font-semibold">not shown on the quote PDF</span>. Pick a saved
-              price from the Description dropdown, or type your own — when you save you&apos;ll be asked
-              whether to add any new prices to your pricing list. Then enter what the customer sees in Line Items above.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[880px] text-sm">
-                <thead>
-                  <tr className="border-b border-black/5 text-left text-xs uppercase tracking-wide text-brand-gray">
-                    <th className="px-2 py-2 font-semibold">Description</th>
-                    <th className="px-2 py-2 font-semibold w-44">Type</th>
-                    <th className="px-2 py-2 font-semibold w-20">Qty</th>
-                    <th className="px-2 py-2 font-semibold w-24">Unit</th>
-                    <th className="px-2 py-2 font-semibold w-32">Unit Price</th>
-                    <th className="px-2 py-2 text-right font-semibold w-28">Amount</th>
-                    <th className="px-2 py-2 w-24" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {pricingRows.map((r, i) => (
-                    <tr
-                      key={i}
-                      className={`border-b border-black/5 last:border-0 align-top ${
-                        badPricing.has(i) ? 'bg-red-50/60' : ''
-                      }`}
-                    >
-                      <td className="px-2 py-2">
-                        <input
-                          className={`input ${badPricing.has(i) ? 'ring-1 ring-red-400' : ''}`}
-                          aria-invalid={badPricing.has(i) || undefined}
-                          list="qb-pricebook"
-                          value={r.description}
-                          onChange={(e) => applyPriceBook(i, e.target.value)}
-                          placeholder="Carpet tile, adhesive, labor …"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <select
-                          className="input"
-                          value={r.cost_type}
-                          onChange={(e) => updatePricing(i, { cost_type: e.target.value })}
-                        >
-                          <option value="">— Select —</option>
-                          {COST_TYPES.map((t) => (
-                            <option key={t} value={t}>{t}</option>
-                          ))}
-                          {/* Keep an unexpected stored value selectable instead of dropping it. */}
-                          {r.cost_type && !COST_TYPES.includes(r.cost_type as (typeof COST_TYPES)[number]) && (
-                            <option value={r.cost_type}>{r.cost_type}</option>
-                          )}
-                        </select>
-                      </td>
-                      <td className="px-2 py-2">
-                        <input className="input" inputMode="decimal" value={r.quantity} onChange={(e) => updatePricing(i, { quantity: e.target.value })} />
-                      </td>
-                      <td className="px-2 py-2">
-                        <UnitSelect
-                          units={units}
-                          value={r.unit}
-                          onChange={(label) => updatePricing(i, { unit: label })}
-                          onUnitAdded={(u) => setUnits((us) => [...us, u])}
-                        />
-                      </td>
-                      <td className="px-2 py-2">
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={r.unit_price}
-                          onChange={(e) => updatePricing(i, { unit_price: e.target.value })}
-                          placeholder="0.00"
-                        />
-                      </td>
-                      <td className="px-2 py-2 text-right font-semibold text-brand-ink whitespace-nowrap">
-                        {money(num(r.quantity) * num(r.unit_price), { cents: true })}
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="flex items-center justify-end gap-1 text-brand-gray">
-                          <button type="button" aria-label="Move up" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => movePricing(i, -1)} disabled={i === 0}>↑</button>
-                          <button type="button" aria-label="Move down" className="rounded p-1 hover:bg-black/5 disabled:opacity-30" onClick={() => movePricing(i, 1)} disabled={i === pricingRows.length - 1}>↓</button>
-                          <button type="button" aria-label="Remove" className="rounded p-1 text-red-600 hover:bg-red-50 disabled:opacity-30" onClick={() => removePricing(i)} disabled={pricingRows.length === 1}>✕</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <datalist id="qb-pricebook">
-                {pricingItems.map((p) => (
-                  <option key={p.id} value={p.description}>
-                    {p.unit_price
-                      ? `${money(p.unit_price, { cents: true })}${p.unit ? `/${p.unit}` : ''}`
-                      : ''}
-                  </option>
-                ))}
-              </datalist>
-            </div>
 
-            <button
-              type="button"
-              className="mt-2 w-full rounded-lg border border-dashed border-black/15 py-2 text-sm font-medium text-brand-gray hover:border-brand-green hover:text-brand-green"
-              onClick={addPricing}
-            >
-              + Add Item
-            </button>
-
-            <div className="mt-4 flex items-center justify-end gap-4">
-              <button type="button" className="btn-secondary" onClick={pricingToLine}>
-                Add subtotal as a line item ↑
-              </button>
-              <div className="flex items-baseline gap-3 text-sm">
-                <span className="text-brand-gray">Internal subtotal</span>
-                <span className="font-semibold text-brand-ink">{money(pricingSubtotal, { cents: true })}</span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <p className="mt-1 text-xs text-brand-gray">
-            Collapsed · Internal subtotal{' '}
+        <div className="mt-4 flex items-center justify-end gap-4">
+          <button type="button" className="btn-secondary" onClick={pricingToLine}>
+            Add subtotal as a line item ↑
+          </button>
+          <div className="flex items-baseline gap-3 text-sm">
+            <span className="text-brand-gray">Internal subtotal</span>
             <span className="font-semibold text-brand-ink">{money(pricingSubtotal, { cents: true })}</span>
-          </p>
-        )}
+          </div>
+        </div>
       </div>
 
       {/* Terms & notes */}
@@ -1873,6 +1845,44 @@ export function QuoteBuilder({
             </div>
           </div>
         </Modal>
+      )}
+
+      {/* Change history — every saved version of this quote, each openable as
+          the document it was. Only an existing quote has one. */}
+      {quote && (
+        <div className="card p-5" id="history">
+          <button
+            type="button"
+            className="flex items-center gap-2 text-left"
+            onClick={() => setHistoryOpen((o) => !o)}
+            aria-expanded={historyOpen}
+          >
+            <span className="text-brand-gray transition-transform">{historyOpen ? '▾' : '▸'}</span>
+            <h2 className="brand-heading text-sm text-brand-ink">Change History</h2>
+          </button>
+          {historyOpen ? (
+            <>
+              <p className="mb-3 mt-1 text-xs text-brand-gray">
+                Every save that changed this quote, newest first. Open a version to see the quote
+                exactly as it was then, or download it as a PDF.
+              </p>
+              <QuoteHistory quoteId={quote.id} versions={versions} />
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-brand-gray">
+              Collapsed
+              {versions.length > 0 && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-brand-ink">
+                    {versions.length} version{versions.length === 1 ? '' : 's'}
+                  </span>
+                  {versions[0]?.summary ? ` · latest: ${versions[0].summary}` : ''}
+                </>
+              )}
+            </p>
+          )}
+        </div>
       )}
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

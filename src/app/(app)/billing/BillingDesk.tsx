@@ -9,6 +9,7 @@ import {
   billingVariance,
   contractLocked,
   poOverrun,
+  purchaseOrderStatus,
   BILLING_STAGE_LABELS,
   type BillingStage,
   type BillingSummary,
@@ -161,6 +162,8 @@ function flags(row: DeskRow) {
   const { project: p, summary: s } = row;
   return {
     needsPo: awaitingPurchaseOrder(s.stage, p),
+    // Which kind of "no PO": one the customer said is coming, or nobody has said.
+    poAwaiting: awaitingPurchaseOrder(s.stage, p) && purchaseOrderStatus(p) === 'awaiting',
     poOver: poOverrun(p, s.invoiced),
     variance: billingVariance(s),
     unbilled: s.unbilled > 0,
@@ -277,7 +280,15 @@ export function BillingDesk({
         if (attention === 'variance' && !f.variance && !f.unbilled) return false;
       }
       if (!q) return true;
-      return [p.customer, p.name, p.quote_number, p.category, p.location, p.po_number]
+      return [
+        p.customer,
+        p.name,
+        p.quote_number,
+        p.category,
+        p.location,
+        p.po_number,
+        p.billing_contact_name,
+      ]
         .filter((v): v is string => Boolean(v))
         .some((v) => v.toLowerCase().includes(q));
     });
@@ -710,7 +721,7 @@ function RowFlags({ row, flags: f }: { row: DeskRow; flags: ReturnType<typeof fl
   const notes: string[] = [];
 
   if (s.stage === 'on_hold' && row.holdReason) notes.push(`On hold — ${row.holdReason}`);
-  if (f.needsPo) notes.push('No customer PO on file');
+  if (f.needsPo) notes.push(f.poAwaiting ? 'Awaiting customer PO' : 'No customer PO on file');
   if (f.poOver != null) notes.push(`${money(f.poOver)} over PO ${p.po_number}`);
   if (f.unbilled) notes.push(`${money(s.unbilled)} raised, not sent`);
   if (f.variance === 'short') notes.push(`${money(s.uninvoiced)} uninvoiced`);

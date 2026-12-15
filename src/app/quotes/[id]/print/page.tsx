@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { getQuoteWithItems } from '@/lib/data';
 import { getCompanyInfo } from '@/lib/company';
+import { IdleTimeout } from '@/components/IdleTimeout';
 import { PrintToolbar } from './PrintButton';
 import { QuoteDocument } from './QuoteDocument';
 
@@ -27,6 +28,7 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
     <div className="min-h-screen bg-neutral-100">
       <PrintToolbar editHref={`/quotes/${quote.id}/edit`} fileName={pdfFileName} />
       <QuoteDocument quote={quote} company={company} />
+      <IdleTimeout />
     </div>
   );
 }

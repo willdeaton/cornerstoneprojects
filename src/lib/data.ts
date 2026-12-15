@@ -1,6 +1,6 @@
 import 'server-only';
 import type { PoolClient } from 'pg';
-import { getDb } from './db';
+import { getDb, QUOTE_SNAPSHOT_SQL } from './db';
 import { payrollTimeZone } from './payroll-week';
 import type {
   Quote,
@@ -21,6 +21,9 @@ import type {
   ProjectInvoiceWithFile,
   ProjectValueChange,
   ValueChangeSource,
+  PurchaseOrderDetails,
+  QuoteVersion,
+  QuoteVersionWithSnapshot,
   InvoiceFile,
   QuoteFile,
   QuoteStatus,
@@ -50,6 +53,7 @@ import { isValidSynopsis, SYNOPSIS_ERROR } from './synopsis';
 import { isValidLunchMinutes, LUNCH_ERROR } from './lunch';
 import type { MathLine } from './quote-math';
 import { blockTotals, groupQuoteLines } from './quote-math';
+import { diffQuoteVersions } from './quote-history';
 
 // Re-exported so server callers keep a single import site for the quote math.
 export { lineAmount, groupQuoteLines } from './quote-math';
@@ -104,8 +108,20 @@ export async function deleteQuote(id: number): Promise<void> {
   await q('DELETE FROM quotes WHERE id = $1', [id]);
 }
 
-/** Mark a quote sold and create a matching project. Returns new project id. */
-export async function convertQuoteToProject(id: number): Promise<number | null> {
+/**
+ * Mark a quote sold and create a matching project. Returns new project id.
+ *
+ * `po` is the answer to the PO question the sale dialog asks — the customer's
+ * PO if it came with the award, or that one is on its way, or that this
+ * customer doesn't issue them and the invoice goes to a named contact. It is
+ * written in the same transaction as the job, so a job never exists for a
+ * moment without its answer. Omitted by callers that never asked (the job
+ * then reads as it always did: no PO on file).
+ */
+export async function convertQuoteToProject(
+  id: number,
+  po?: PurchaseOrderDetails | null
+): Promise<number | null> {
   const db = await getDb();
   const client = await db.connect();
   try {
@@ -127,8 +143,10 @@ export async function convertQuoteToProject(id: number): Promise<number | null> 
       // drift.
       `INSERT INTO projects
          (quote_id, quote_number, customer, name, category, value, status, site_address,
-          quote_synced_value)
-       VALUES ($1,$2,$3,$4,$5,$6,'not_started',$7,$8) RETURNING id`,
+          quote_synced_value,
+          po_status, po_number, po_amount, po_date,
+          billing_contact_id, billing_contact_name, billing_contact_email, billing_contact_phone)
+       VALUES ($1,$2,$3,$4,$5,$6,'not_started',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
       [
         id,
         quote.quote_number,
@@ -138,6 +156,14 @@ export async function convertQuoteToProject(id: number): Promise<number | null> 
         quote.bid_value,
         quote.project_location ?? quote.customer_address ?? null,
         quote.bid_value,
+        po?.po_status ?? null,
+        po?.po_number ?? null,
+        po?.po_amount ?? null,
+        po?.po_date ?? null,
+        po?.billing_contact_id ?? null,
+        po?.billing_contact_name ?? null,
+        po?.billing_contact_email ?? null,
+        po?.billing_contact_phone ?? null,
       ]
     );
     const projectId = inserted.rows[0].id as number;
@@ -265,7 +291,7 @@ function headerValues(input: QuoteDocInput, total: number): unknown[] {
 
 export async function createQuoteWithItems(
   input: QuoteDocInput,
-  opts?: { source?: string; week_of?: string | null }
+  opts?: { source?: string; week_of?: string | null; changed_by?: number | null }
 ): Promise<{ id: number; saved: number }> {
   const db = await getDb();
   const client = await db.connect();
@@ -284,6 +310,8 @@ export async function createQuoteWithItems(
     );
     const id = res.rows[0].id as number;
     const saved = await replaceItems(client, id, input.items);
+    // Version 1: the quote as first saved. Everything after is a change from it.
+    await writeQuoteVersion(client, id, 1, 'Quote created', [], opts?.changed_by ?? null);
     await client.query('COMMIT');
     return { id, saved };
   } catch (err) {
@@ -296,12 +324,36 @@ export async function createQuoteWithItems(
 
 export async function updateQuoteWithItems(
   id: number,
-  input: QuoteDocInput
+  input: QuoteDocInput,
+  opts?: { changed_by?: number | null }
 ): Promise<{ saved: number }> {
   const db = await getDb();
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    // What the quote says now, read under the row lock so the version written
+    // at the end of this save is a change from exactly this — two saves
+    // landing together serialize here, and the second's "before" is the
+    // first's "after".
+    const before = await readQuoteWithItems(client, id, true);
+    let latest = before ? await latestQuoteVersion(client, id) : 0;
+    if (before && latest === 0) {
+      // A quote with no history yet (seeded or imported after the table
+      // appeared): what it says before this save is version 1, dated from its
+      // last save, so this change has something to be from. Written NOW,
+      // before the update below — the snapshot is built from the rows as they
+      // stand, and after the update they would already say the new thing.
+      await writeQuoteVersion(
+        client,
+        id,
+        1,
+        'Quote as it stood when change tracking began',
+        [],
+        null,
+        before.updated_at
+      );
+      latest = 1;
+    }
     // bid_value comes from the CUSTOMER-FACING lines, so what matters is
     // whether this save carried any — not whether it carried items at all. A
     // save of nothing but internal worksheet rows would otherwise recompute the
@@ -342,6 +394,25 @@ export async function updateQuoteWithItems(
     );
     await client.query('DELETE FROM quote_line_items WHERE quote_id = $1', [id]);
     const saved = await replaceItems(client, id, input.items);
+
+    // Record the version, if anything actually moved. A save of an untouched
+    // form writes nothing: a history of "nothing changed" entries is noise.
+    if (before) {
+      const after = await readQuoteWithItems(client, id, false);
+      if (after) {
+        const diff = diffQuoteVersions(before, after);
+        if (diff.changes.length > 0) {
+          await writeQuoteVersion(
+            client,
+            id,
+            latest + 1,
+            diff.summary,
+            diff.changes,
+            opts?.changed_by ?? null
+          );
+        }
+      }
+    }
     await client.query('COMMIT');
     return { saved };
   } catch (err) {
@@ -350,6 +421,93 @@ export async function updateQuoteWithItems(
   } finally {
     client.release();
   }
+}
+
+/* ---------------------------------------------------------- Quote versions */
+
+/**
+ * A quote and its lines, read through the caller's transaction client. With
+ * `lock`, the row is taken FOR UPDATE so concurrent saves of the same quote
+ * queue up behind it rather than both diffing against the same stale state.
+ */
+async function readQuoteWithItems(
+  client: PoolClient,
+  id: number,
+  lock: boolean
+): Promise<QuoteWithItems | null> {
+  const head = await client.query<Quote>(
+    `SELECT * FROM quotes WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+    [id]
+  );
+  const quote = head.rows[0];
+  if (!quote) return null;
+  const items = await client.query<QuoteLineItem>(
+    'SELECT * FROM quote_line_items WHERE quote_id = $1 ORDER BY position, id',
+    [id]
+  );
+  return { ...quote, line_items: items.rows };
+}
+
+/** The highest version number a quote has, or 0 with no history yet. */
+async function latestQuoteVersion(client: PoolClient, quoteId: number): Promise<number> {
+  const res = await client.query<{ v: number | null }>(
+    'SELECT MAX(version)::int AS v FROM quote_versions WHERE quote_id = $1',
+    [quoteId]
+  );
+  return res.rows[0]?.v ?? 0;
+}
+
+/**
+ * Snapshot the quote as it is RIGHT NOW in this transaction, under the given
+ * version number. The JSON is built by Postgres from the rows (see
+ * QUOTE_SNAPSHOT_SQL), so a version the app writes and one the migration
+ * backfilled are the same shape. `createdAt` lets a baseline be dated from the
+ * quote's own last save rather than from the moment it was noticed.
+ */
+async function writeQuoteVersion(
+  client: PoolClient,
+  quoteId: number,
+  version: number,
+  summary: string,
+  changes: unknown[],
+  changedBy: number | null,
+  createdAt?: string | null
+): Promise<void> {
+  await client.query(
+    `INSERT INTO quote_versions (quote_id, version, snapshot, summary, changes, changed_by, created_at)
+     SELECT q.id, $2, ${QUOTE_SNAPSHOT_SQL}, $3, $4::jsonb, $5, COALESCE($6::timestamptz, now())
+       FROM quotes q
+      WHERE q.id = $1`,
+    [quoteId, version, summary, JSON.stringify(changes), changedBy, createdAt ?? null]
+  );
+}
+
+/** A quote's saved versions, newest first — without the snapshots. */
+export async function listQuoteVersions(quoteId: number): Promise<QuoteVersion[]> {
+  return q<QuoteVersion>(
+    `SELECT v.id, v.quote_id, v.version, v.summary, v.changes, v.changed_by, v.created_at,
+            u.name AS changed_by_name
+       FROM quote_versions v
+       LEFT JOIN users u ON u.id = v.changed_by
+      WHERE v.quote_id = $1
+      ORDER BY v.version DESC`,
+    [quoteId]
+  );
+}
+
+/** One saved version with the quote exactly as it was, for the version page. */
+export async function getQuoteVersion(
+  quoteId: number,
+  version: number
+): Promise<QuoteVersionWithSnapshot | undefined> {
+  return one<QuoteVersionWithSnapshot>(
+    `SELECT v.id, v.quote_id, v.version, v.summary, v.changes, v.changed_by, v.created_at,
+            v.snapshot, u.name AS changed_by_name
+       FROM quote_versions v
+       LEFT JOIN users u ON u.id = v.changed_by
+      WHERE v.quote_id = $1 AND v.version = $2`,
+    [quoteId, version]
+  );
 }
 
 /* ---------------------------------------------------- Quote supporting files */
@@ -588,17 +746,34 @@ export async function setProjectOnHold(
  */
 export async function setProjectPurchaseOrder(
   id: number,
-  po: { po_number: string | null; po_amount: number | null; po_date: string | null }
+  po: PurchaseOrderDetails
 ): Promise<void> {
-  const cleared = !po.po_number;
+  // A number always means received; the writer keeps the two in step so no
+  // reader has to reconcile a status that disagrees with the number beside it.
+  const received = !!po.po_number;
   await q(
     `UPDATE projects
-        SET po_number = $1,
-            po_amount = $2,
-            po_date   = $3,
+        SET po_status = $1,
+            po_number = $2,
+            po_amount = $3,
+            po_date   = $4,
+            billing_contact_id    = $5,
+            billing_contact_name  = $6,
+            billing_contact_email = $7,
+            billing_contact_phone = $8,
             updated_at = now()
-      WHERE id = $4`,
-    [po.po_number, cleared ? null : po.po_amount, cleared ? null : po.po_date, id]
+      WHERE id = $9`,
+    [
+      received ? 'received' : po.po_status,
+      po.po_number,
+      received ? po.po_amount : null,
+      received ? po.po_date : null,
+      po.po_status === 'none' ? po.billing_contact_id : null,
+      po.po_status === 'none' ? po.billing_contact_name : null,
+      po.po_status === 'none' ? po.billing_contact_email : null,
+      po.po_status === 'none' ? po.billing_contact_phone : null,
+      id,
+    ]
   );
 }
 
