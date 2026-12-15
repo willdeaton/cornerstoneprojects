@@ -38,10 +38,23 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     ever forwards: reopening a job leaves its phases where they are, since
     which phase is actually back in progress isn't something the job's status
     can answer.
+  - **Where the job is** — a lifecycle strip under the header (Quoted → Sold →
+    Scheduled → In Progress → Completed → Invoiced → Paid → Closed) read off
+    the facts the app already keeps, never stored, with the one obvious next
+    move as a link ("Plan the schedule", "Bill it on the desk", …). The
+    Schedule and Billing tabs each link out to the job's own row on the
+    Schedule board and the Billing desk.
+  - **The way back** — a job opened from Billing, Schedule or Quotes carries
+    where it came from, so "← Back" returns to that page with its tab, filters
+    and scroll as they were, instead of to the Projects list.
 - **Billing** — the desk between "the work is finished" and "the money is in",
   and a page that stands on its own: **opening a job's row bills it right
   there** — its invoice ledger, its stage decisions, all of it inline — so a
-  pass down the queue never leaves the page. Marking a job **Completed** stamps
+  pass down the queue never leaves the page. **Details** on any row slides the
+  whole job in from the side — schedule, billing figures, notes, time,
+  receipts, each a link into its tab — without leaving the desk; the same
+  panel opens from the Schedule board. A job can be sent straight to its row
+  with `/billing?job=<id>` (and to the board with `/schedule?job=<id>`). Marking a job **Completed** stamps
   its completion and puts it on the billing queue; from there it moves itself
   along as the invoices are ticked **Sent** and **Paid**.
   - **The customer's PO, recorded before the billing** — a PO normally arrives

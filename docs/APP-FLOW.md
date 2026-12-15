@@ -88,7 +88,12 @@ decided in the past 14 days. One `getDashboard()` call fires all its queries
 concurrently. Blocked for `employee`.
 
 ### Quotes `/quotes`
-The prospective pipeline, tabbed Open / Sold / Lost / All.
+The prospective pipeline, tabbed Open / Sold / Lost / All. A sold quote knows
+the job it became: `Quote.project_id` is a subselect over `projects.quote_id`
+(first job wins, the same rule `getQuoteSyncPair` uses), so the Sold tab shows a
+"Job →" link beside the badge, the row menu offers "Open Project", and the quote
+page carries a banner naming the job with links to it, its schedule and its
+billing.
 
 A quote row is both a **pipeline record** and, optionally, a **full
 customer-facing document**. `quotes` carries the header (customer, contact,
@@ -160,7 +165,29 @@ shows status, progress, value, hours logged, due date, and — for admins and
 managers only — each job's derived billing stage badge.
 
 The **detail page** is the busiest screen in the app and the hub everything else
-hangs off:
+hangs off. Under its header sits the **lifecycle strip** (`src/lib/job-lifecycle.ts`,
+drawn by `src/components/job/JobLifecycle.tsx`): quoted → sold → scheduled →
+in progress → completed → invoiced → paid → closed, every step read off facts the
+app already keeps (the quote link, the phase count, status and `completed_at`,
+the derived billing stage) and never stored, so it can't disagree with the tabs
+it points at. A step the job went past without ever having — no quote, or work
+started with no phases on the board — is drawn struck through, not as something
+still to do. Beside it, the one obvious **next move** as a link: "Plan the
+schedule", "Mark it completed", "Bill it on the desk" (which lands on the
+job's row of the desk), "Record the payment", "Close it out on the desk".
+Billing steps appear only for admins and managers.
+
+The page also remembers **where it was opened from**. Links to a job from the
+Billing desk, the Schedule board and the Quotes list carry `?from=billing` /
+`schedule` / `quotes` (`src/lib/origins.ts`), the tab strip keeps it, and the
+"← Back" link (`OriginBackLink` in `src/components/ListMemory.tsx`) returns to
+that page — with its tab, filters and scroll restored from the same
+sessionStorage memory the lists already use — rather than to the Projects list.
+A `?back=/projects/12` on the quote page does the same for the job's quote link.
+The Schedule and Billing tabs each link out to the job's own row on the board
+(`/schedule?job=<id>`) and the desk (`/billing?job=<id>`).
+
+What is on it:
 
 - **Status & progress** — setting status to `completed` stamps `completed_at`,
   which is what puts the job on the billing desk and starts its aging clock.
@@ -254,7 +281,22 @@ the page — the same invoice ledger and the same stage controls the job's Billi
 tab uses (`src/components/billing/`), fetched a job at a time as rows are opened
 rather than shipped with the page. So a pass down the queue never leaves it, and
 a job that gets settled leaves the tab it was in as you go. The job page is
-still there for everything that isn't billing.
+still there for everything that isn't billing — and for a look at it without
+leaving the desk, **Details** on any row (or "Job details" in the opened row)
+slides the **job panel** in from the right (`src/components/job/JobPanel.tsx`
+over `src/components/Drawer.tsx`): header figures, the lifecycle strip, its
+schedule with derived dates and projected finish, its billing figures and PO,
+the latest notes, hours and receipts, every section a link into that tab
+carrying `from=billing`. It is read-only by design — editing stays where it
+already lives — and is fed by one server action, `getJobSnapshotAction`
+(`src/app/actions/job-panel.ts`), which reuses the readers the tabs use and
+refuses employees like the job page does. The same panel opens from the
+Schedule board and the Crew Week cards.
+
+`/billing?job=<id>` lands on that job: the tab is the one holding its stage
+and its row opens with the ledger loaded and scrolled into view. It is where
+the job's "Bill it on the desk" / "Close it out" prompts and its Billing tab's
+out-link point.
 
 Stages, all derived in `src/lib/billing.ts`:
 
@@ -297,7 +339,15 @@ anywhere, and it is undone by editing that row in the ledger like any other.
 
 ### Schedule `/schedule`
 Two views over one load of the same rows, and the split between them is the
-whole design.
+whole design. Which view, which week, how wide, and the filters are remembered
+in sessionStorage (`schedule:views` / `schedule:board` / `schedule:crew`), so
+leaving for a job and coming back lands on the same picture. `/schedule?job=<id>`
+overrides that memory once: the board opens on the week the job's work starts,
+filtered to it and expanded (a job with no phases yet still earns its row, since
+"not planned" is the answer being asked for), and the Crew Week is searched to
+it. Every job name on the board carries `from=schedule` for the way back, and a
+**Details** button beside the status badge opens the job panel described under
+Billing.
 
 **Job Timeline — plans the *work*.** A job is an ordered set of **phases**
 (`schedule_tasks`), each carrying: an *earliest* start, a duration in **working
