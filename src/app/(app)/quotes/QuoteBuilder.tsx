@@ -917,6 +917,7 @@ export function QuoteBuilder({
   /** Shared header validation for both save paths. Returns an error or null. */
   function validateHeader(): string | null {
     if (!header.customer.trim()) return 'Customer is required.';
+    if (!header.customer_contact.trim()) return 'Contact is required.';
     if (!quote && !header.quote_number.trim()) return 'Quote # is required.';
     if (!header.project_name.trim()) return 'Project / Description is required.';
     return null;
@@ -1245,7 +1246,7 @@ export function QuoteBuilder({
             />
           </div>
           <div>
-            <label className="label">Contact</label>
+            <label className="label">Contact *</label>
             <Combobox
               value={contactSelValue}
               options={contactOptions}
@@ -1253,7 +1254,10 @@ export function QuoteBuilder({
               onAddNew={
                 selectedCustomer ? (typed) => openAdd('contact', typed) : undefined
               }
-              addNewLabel={(typed) => `Add “${typed}” as new contact`}
+              // The add row sits at the top of the list as soon as the field is
+              // opened, so a new contact is one click away without typing first.
+              pinAddNew
+              addNewLabel={(typed) => (typed ? `Add “${typed}” as new contact` : 'Add new contact')}
               placeholder={
                 selectedCustomer || customerSelValue === '__current__'
                   ? 'Search contacts…'
