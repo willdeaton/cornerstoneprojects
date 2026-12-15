@@ -13,6 +13,7 @@ import { PurchaseOrderCard } from '@/components/billing/PurchaseOrderCard';
 import { InvoiceSection } from '@/components/billing/InvoiceSection';
 import { ContractValueControl } from '@/components/billing/ContractValueControl';
 import { ContractValueHistory } from '@/components/billing/ContractValueHistory';
+import { TabOutLink } from '../TabOutLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,11 @@ export default async function ProjectBillingPage({
     : null;
 
   return (
+    <div>
+    {/* This job in the queue with every other — the row already open, so a
+        pass down the desk can carry on from here. Closing a job out is the
+        desk's act, which is the other reason to go. */}
+    <TabOutLink href={`/billing?job=${project.id}`} label="Open on the billing desk" />
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
       <div className="space-y-6 lg:col-span-2">
         <InvoiceSection project={project} invoices={invoices} />
@@ -90,6 +96,7 @@ export default async function ProjectBillingPage({
           <ContractValueHistory changes={valueChanges} />
         </div>
       </div>
+    </div>
     </div>
   );
 }

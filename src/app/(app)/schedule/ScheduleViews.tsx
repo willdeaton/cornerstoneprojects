@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { readListFilters, writeListFilters } from '@/lib/list-state';
 import type { CrewNote, ScheduleTaskRow, SiteDay, WarehouseDay } from '@/lib/types';
 import { ScheduleBoard, type BoardProject } from './ScheduleBoard';
 import { CrewWeek, type SiteOption } from './CrewWeek';
@@ -64,6 +65,7 @@ export function ScheduleViews({
   canUnpublish,
   drafts,
   finishedProjects = [],
+  focusProjectId = null,
 }: {
   tasks: ScheduleTaskRow[];
   /** Who is in the warehouse on which day — the crew week's standing card. */
@@ -99,8 +101,24 @@ export function ScheduleViews({
    * confirmation.
    */
   finishedProjects?: number[];
+  /** A job to open on (`/schedule?job=`): the timeline, narrowed to it. */
+  focusProjectId?: number | null;
 }) {
   const [view, setView] = useState<View>('timeline');
+
+  // Which view was open comes back after a trip to a job and back — unless the
+  // page was opened on a job, in which case the deep link wins.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (focusProjectId == null) {
+      const saved = readListFilters<{ view: View }>('schedule:views');
+      if (saved?.view === 'timeline' || saved?.view === 'crew') setView(saved.view);
+    }
+    setRestored(true);
+  }, [focusProjectId]);
+  useEffect(() => {
+    if (restored) writeListFilters('schedule:views', { view });
+  }, [restored, view]);
   const draft = useScheduleDraft(tasks, holidays, warehouse, sites);
   // Somebody else saving reaches this board without anybody reloading it. Held
   // off while this board is mid-save, so the two don't cross; pending edits
@@ -141,6 +159,7 @@ export function ScheduleViews({
           canUnpublish={canUnpublish}
           draft={draft}
           finishedProjects={finishedProjects}
+          focusProjectId={focusProjectId}
         />
       ) : (
         <CrewWeek
@@ -156,6 +175,7 @@ export function ScheduleViews({
           crewNotes={crewNotes}
           draft={draft}
           finishedProjects={finishedProjects}
+          focusProjectId={focusProjectId}
         />
       )}
     </div>

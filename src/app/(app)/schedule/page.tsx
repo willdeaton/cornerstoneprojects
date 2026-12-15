@@ -35,7 +35,11 @@ export const dynamic = 'force-dynamic';
  * history: read-only in every view, and out of every count of work still to
  * plan or staff.
  */
-export default async function SchedulePage() {
+export default async function SchedulePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ job?: string }>;
+}) {
   const me = await getCurrentUser();
   if (!me) redirect('/login');
 
@@ -89,6 +93,11 @@ export default async function SchedulePage() {
       </div>
     );
   }
+
+  // `?job=` opens the board on one job — filtered to it, expanded, scrolled to
+  // the week its work starts — the link its own Schedule tab offers.
+  const { job } = await searchParams;
+  const focusProjectId = job != null && Number.isFinite(Number(job)) ? Number(job) : null;
 
   const [
     projects,
@@ -206,6 +215,7 @@ export default async function SchedulePage() {
         canUnpublish={me.role === 'admin'}
         drafts={drafts}
         finishedProjects={finishedProjects}
+        focusProjectId={focusProjectId}
       />
     </div>
   );

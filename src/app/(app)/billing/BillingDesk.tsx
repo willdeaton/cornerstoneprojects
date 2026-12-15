@@ -174,12 +174,15 @@ export function BillingDesk({
   rows,
   /** Which pipeline tab this is — screen chrome, so the printout says it in words. */
   tabLabel,
+  /** A job to arrive on with its row already open (`/billing?job=`). */
+  initialOpenId = null,
 }: {
   rows: DeskRow[];
   tabLabel?: string;
+  initialOpenId?: number | null;
 }) {
   /** Which job is open. One at a time — this is a work queue, not a report. */
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(initialOpenId);
   const [ledgers, setLedgers] = useState<Record<number, ProjectInvoiceWithFile[]>>({});
   const [loadingId, setLoadingId] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -204,6 +207,15 @@ export function BillingDesk({
       setLoadingId(null);
     }
   }, []);
+
+  // Arriving on a job: its ledger loads as if the row had been clicked, and
+  // the row is brought into view — it may be well down the queue.
+  useEffect(() => {
+    if (initialOpenId == null) return;
+    void load(initialOpenId);
+    const el = document.getElementById(`billing-row-${initialOpenId}`);
+    el?.scrollIntoView({ block: 'center' });
+  }, [initialOpenId, load]);
 
   function toggle(projectId: number) {
     if (openId === projectId) {
@@ -521,6 +533,7 @@ function BillingDeskRow({
   return (
     <>
       <tr
+        id={`billing-row-${p.id}`}
         onClick={onToggle}
         className={`cursor-pointer border-b border-surface-line transition-colors duration-100 hover:bg-black/[0.02] ${
           open ? 'bg-black/[0.02]' : 'last:border-0'

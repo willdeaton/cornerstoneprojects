@@ -40,15 +40,14 @@ const TABS: { key: string; label: string; stages: BillingStage[] | null }[] = [
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stage?: string }>;
+  searchParams: Promise<{ stage?: string; job?: string }>;
 }) {
   const me = await getCurrentUser();
   if (!me) redirect('/login');
   // Same gate as Settings — what every customer owes us isn't an employee's view.
   if (me.role !== 'admin' && me.role !== 'manager') redirect('/projects');
 
-  const { stage } = await searchParams;
-  const tab = TABS.find((t) => t.key === stage) ?? TABS[0];
+  const { stage, job } = await searchParams;
 
   const desk = await listBillingProjects();
   const rows: DeskRow[] = desk.map((d) => ({
@@ -58,6 +57,16 @@ export default async function BillingPage({
     closedByName: d.closed_by_name,
     hours: d.hours,
   }));
+
+  // `?job=` lands on one job with its row already open — the link a job's own
+  // Billing tab and its lifecycle strip offer. With no tab named, the tab is
+  // whichever one that job is on, so the row is actually there to open.
+  const focusId = job != null && Number.isFinite(Number(job)) ? Number(job) : null;
+  const focusRow = focusId != null ? rows.find((r) => r.project.id === focusId) : undefined;
+  const tab =
+    TABS.find((t) => t.key === stage) ??
+    (focusRow ? TABS.find((t) => t.stages?.includes(focusRow.summary.stage)) : undefined) ??
+    TABS[0];
 
   const counts = new Map<string, number>(
     TABS.map((t) => [
@@ -161,7 +170,7 @@ export default async function BillingPage({
           }
         />
       ) : (
-        <BillingDesk rows={shown} tabLabel={tab.label} />
+        <BillingDesk rows={shown} tabLabel={tab.label} initialOpenId={focusRow?.project.id ?? null} />
       )}
     </div>
   );
