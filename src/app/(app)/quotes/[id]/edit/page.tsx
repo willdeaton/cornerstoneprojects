@@ -7,12 +7,15 @@ import {
   listUnits,
   listCategories,
   listQuoteFiles,
+  getProject,
 } from '@/lib/data';
 import { PageHeader } from '@/components/ui';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { OriginBackLink } from '@/components/ListMemory';
 import { QuoteBuilder } from '../../QuoteBuilder';
+import { ProjectStatusBadge } from '@/components/ui';
+import { jobHref } from '@/lib/origins';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +43,9 @@ export default async function EditQuotePage({
     listQuoteFiles(numId),
   ]);
   if (!quote) notFound();
+  // The job this quote became, for the banner that links the two. One indexed
+  // read, and only on a quote that has actually sold.
+  const project = quote.project_id != null ? await getProject(quote.project_id) : null;
 
   return (
     <div>
@@ -60,6 +66,33 @@ export default async function EditQuotePage({
         </Suspense>
       </div>
       <PageHeader title="Edit Quote" subtitle={quote.customer} />
+      {project && (
+        <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-brand-green/30 bg-brand-green/10 px-4 py-3 text-sm">
+          <span className="text-brand-ink">
+            <span className="font-semibold">Sold</span> — this quote became{' '}
+            <Link
+              href={jobHref(project.id, { from: 'quotes' })}
+              className="font-semibold text-brand-green-dark underline underline-offset-2 hover:text-brand-ink"
+            >
+              {project.name}
+            </Link>
+          </span>
+          <ProjectStatusBadge status={project.status} />
+          <span className="flex flex-wrap items-center gap-3 sm:ml-auto">
+            <Link href={jobHref(project.id, { from: 'quotes', tab: 'schedule' })} className="font-semibold text-brand-green-dark hover:underline">
+              Schedule
+            </Link>
+            {(user.role === 'admin' || user.role === 'manager') && (
+              <Link href={jobHref(project.id, { from: 'quotes', tab: 'billing' })} className="font-semibold text-brand-green-dark hover:underline">
+                Billing
+              </Link>
+            )}
+            <Link href={jobHref(project.id, { from: 'quotes' })} className="font-semibold text-brand-green-dark hover:underline">
+              Open job →
+            </Link>
+          </span>
+        </div>
+      )}
       <QuoteBuilder
         quote={quote}
         customers={customers}

@@ -43,6 +43,12 @@ export interface Quote {
   prepared_by: string | null;
   /** Internal-only notes — never shown on the customer PDF. */
   internal_notes: string | null;
+  /**
+   * The job this quote became when it was sold, or null. Derived on read from
+   * `projects.quote_id` (the first job, should a reopened quote ever have left
+   * two), so a deleted job goes back to null on its own.
+   */
+  project_id: number | null;
   created_at: string;
   updated_at: string;
 }

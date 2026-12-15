@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { quoteUndecided, type QuoteStatus } from '@/lib/types';
 import { DropdownMenu } from '@/components/DropdownMenu';
 import { WonCelebration } from '@/components/WonCelebration';
+import { jobHref } from '@/lib/origins';
 import {
   convertQuoteAction,
   markQuoteAwaitingResponseAction,
@@ -14,7 +15,16 @@ import {
   deleteQuoteAction,
 } from '@/app/actions/quotes';
 
-export function QuoteActions({ id, status }: { id: number; status: QuoteStatus }) {
+export function QuoteActions({
+  id,
+  status,
+  projectId = null,
+}: {
+  id: number;
+  status: QuoteStatus;
+  /** The job a sold quote became, when it still exists. */
+  projectId?: number | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [celebrating, setCelebrating] = useState(false);
@@ -84,6 +94,15 @@ export function QuoteActions({ id, status }: { id: number; status: QuoteStatus }
             >
               Edit Quote
             </Link>
+            {projectId != null && (
+              <Link
+                href={jobHref(projectId, { from: 'quotes' })}
+                className="menu-item-accent"
+                onClick={close}
+              >
+                Open Project →
+              </Link>
+            )}
             {status === 'open' && (
               <button
                 className="menu-item"

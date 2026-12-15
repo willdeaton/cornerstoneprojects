@@ -75,15 +75,27 @@ export async function one<T = Record<string, unknown>>(
 
 /* ----------------------------------------------------------------- Quotes */
 
+/**
+ * A quote row plus the job it became. `projects.quote_id` is the only link
+ * between the two halves of the app, and it points the wrong way for a list of
+ * quotes to follow, so the job's id is read back onto the quote here — the
+ * first job by id, the same rule `getQuoteSyncPair` applies, and null once the
+ * job is gone.
+ */
+const QUOTE_SELECT = `SELECT quotes.*,
+         (SELECT p.id FROM projects p WHERE p.quote_id = quotes.id ORDER BY p.id LIMIT 1)
+           AS project_id
+    FROM quotes`;
+
 export async function listQuotes(status?: QuoteStatus): Promise<Quote[]> {
   if (status) {
-    return q<Quote>('SELECT * FROM quotes WHERE status = $1 ORDER BY bid_value DESC', [status]);
+    return q<Quote>(`${QUOTE_SELECT} WHERE status = $1 ORDER BY bid_value DESC`, [status]);
   }
-  return q<Quote>('SELECT * FROM quotes ORDER BY bid_value DESC');
+  return q<Quote>(`${QUOTE_SELECT} ORDER BY bid_value DESC`);
 }
 
 export async function getQuote(id: number): Promise<Quote | undefined> {
-  return one<Quote>('SELECT * FROM quotes WHERE id = $1', [id]);
+  return one<Quote>(`${QUOTE_SELECT} WHERE quotes.id = $1`, [id]);
 }
 
 /*
@@ -2607,7 +2619,7 @@ export async function getDashboard(): Promise<DashboardData> {
  */
 export async function getBackupData(from: string, to: string): Promise<BackupData> {
   const quotes = await q<Quote>(
-    `SELECT * FROM quotes
+    `${QUOTE_SELECT}
       WHERE COALESCE(issue_date, created_at::date) BETWEEN $1 AND $2
       ORDER BY COALESCE(issue_date, created_at::date), id`,
     [from, to]

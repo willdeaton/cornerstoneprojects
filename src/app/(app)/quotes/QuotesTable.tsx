@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { jobHref } from '@/lib/origins';
 import { quoteUndecided, type Quote } from '@/lib/types';
 import { money, shortDate } from '@/lib/format';
 import { QuoteStatusBadge, EmptyState } from '@/components/ui';
@@ -420,10 +422,24 @@ export function QuotesTable({ quotes }: { quotes: Quote[] }) {
                       {money(q.bid_value)}
                     </td>
                     <td className="px-4 py-3">
-                      <QuoteStatusBadge status={q.status} />
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <QuoteStatusBadge status={q.status} />
+                        {/* A sold quote is half the story; the job it became
+                            is the other half, one click on. */}
+                        {q.project_id != null && (
+                          <Link
+                            href={jobHref(q.project_id, { from: 'quotes' })}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs font-semibold text-brand-green-dark hover:underline"
+                            title="Open the job this quote became"
+                          >
+                            Job →
+                          </Link>
+                        )}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <QuoteActions id={q.id} status={q.status} />
+                      <QuoteActions id={q.id} status={q.status} projectId={q.project_id} />
                     </td>
                   </tr>
                 ))}
