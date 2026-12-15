@@ -208,11 +208,26 @@ function buildWorkbook(data: BackupPayload, XLSX: typeof import('xlsx')): ArrayB
     data.customers.map((c) => ({
       Name: c.name,
       Abbreviation: c.abbreviation ?? '',
+      Residential: c.residential ? 'Yes' : 'No',
+      Region: c.region ?? '',
+      Status: c.status,
       Address: c.address ?? '',
+      City: c.city ?? '',
+      State: c.state ?? '',
+      Zip: c.zip ?? '',
       Phone: c.phone ?? '',
       Email: c.email ?? '',
+      'Billing Address': c.billing_address ?? '',
+      'Site Address': c.site_address ?? '',
+      Terms: c.terms ?? '',
+      'Tax Code': c.tax_code ?? '',
+      'Out of Town': c.out_of_town ? 'Yes' : 'No',
       Contacts: c.contacts
-        .map((ct) => [ct.name, ct.title, ct.email, ct.phone].filter(Boolean).join(' / '))
+        .map((ct) =>
+          [ct.name, ct.title, ct.email, ct.phone, ct.mobile, ct.is_main ? 'main' : null]
+            .filter(Boolean)
+            .join(' / ')
+        )
         .join('; '),
       Notes: c.notes ?? '',
     }))

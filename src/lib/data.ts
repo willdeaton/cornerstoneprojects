@@ -30,6 +30,7 @@ import type {
   ProjectStatus,
   Customer,
   CustomerContact,
+  CustomerStatus,
   CustomerWithContacts,
   PricingItem,
   Unit,
@@ -3285,12 +3286,23 @@ export async function quoteNumberExists(quoteNumber: string): Promise<boolean> {
 
 export interface CustomerInput {
   name: string;
-  /** Unique three-letter code, stored uppercase; null when not set. */
+  /** Three-letter code, stored uppercase; null when not set. */
   abbreviation?: string | null;
+  residential?: boolean;
+  region?: string | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  status?: CustomerStatus;
   phone?: string | null;
   email?: string | null;
   notes?: string | null;
+  billing_address?: string | null;
+  site_address?: string | null;
+  terms?: string | null;
+  tax_code?: string | null;
+  out_of_town?: boolean;
 }
 
 export async function listCustomers(): Promise<Customer[]> {
@@ -3310,12 +3322,27 @@ export async function getCustomerByName(name: string): Promise<Customer | undefi
   return one<Customer>('SELECT * FROM customers WHERE lower(trim(name)) = lower(trim($1))', [name]);
 }
 
+/** Contacts in the order the customer card lists them: main first, then by name. */
+export async function listContacts(customerId: number): Promise<CustomerContact[]> {
+  return q<CustomerContact>(
+    'SELECT * FROM customer_contacts WHERE customer_id = $1 ORDER BY is_main DESC, name',
+    [customerId]
+  );
+}
+
+/** One customer with its contacts, for the customer's own page. */
+export async function getCustomerWithContacts(id: number): Promise<CustomerWithContacts | undefined> {
+  const customer = await getCustomer(id);
+  if (!customer) return undefined;
+  return { ...customer, contacts: await listContacts(id) };
+}
+
 /** Every customer with its contacts, for the quote builder + settings editor. */
 export async function listCustomersWithContacts(): Promise<CustomerWithContacts[]> {
   const customers = await listCustomers();
   if (customers.length === 0) return [];
   const contacts = await q<CustomerContact>(
-    'SELECT * FROM customer_contacts ORDER BY name'
+    'SELECT * FROM customer_contacts ORDER BY is_main DESC, name'
   );
   const byCustomer = new Map<number, CustomerContact[]>();
   for (const c of contacts) {
@@ -3326,18 +3353,36 @@ export async function listCustomersWithContacts(): Promise<CustomerWithContacts[
   return customers.map((cust) => ({ ...cust, contacts: byCustomer.get(cust.id) ?? [] }));
 }
 
+/** The column list + values a customer row is written from, in one place. */
+function customerValues(input: CustomerInput): unknown[] {
+  return [
+    input.name,
+    input.abbreviation ?? null,
+    input.residential ?? false,
+    input.region ?? null,
+    input.address ?? null,
+    input.city ?? null,
+    input.state ?? null,
+    input.zip ?? null,
+    input.status ?? 'active',
+    input.phone ?? null,
+    input.email ?? null,
+    input.notes ?? null,
+    input.billing_address ?? null,
+    input.site_address ?? null,
+    input.terms ?? null,
+    input.tax_code ?? null,
+    input.out_of_town ?? false,
+  ];
+}
+
 export async function createCustomer(input: CustomerInput): Promise<number> {
   const row = await one<{ id: number }>(
-    `INSERT INTO customers (name, abbreviation, address, phone, email, notes)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [
-      input.name,
-      input.abbreviation ?? null,
-      input.address ?? null,
-      input.phone ?? null,
-      input.email ?? null,
-      input.notes ?? null,
-    ]
+    `INSERT INTO customers
+       (name, abbreviation, residential, region, address, city, state, zip, status,
+        phone, email, notes, billing_address, site_address, terms, tax_code, out_of_town)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+    customerValues(input)
   );
   return row!.id;
 }
@@ -3345,23 +3390,77 @@ export async function createCustomer(input: CustomerInput): Promise<number> {
 export async function updateCustomer(id: number, input: CustomerInput): Promise<void> {
   await q(
     `UPDATE customers
-        SET name = $1, abbreviation = $2, address = $3, phone = $4, email = $5,
-            notes = $6, updated_at = now()
-      WHERE id = $7`,
-    [
-      input.name,
-      input.abbreviation ?? null,
-      input.address ?? null,
-      input.phone ?? null,
-      input.email ?? null,
-      input.notes ?? null,
-      id,
-    ]
+        SET name = $1, abbreviation = $2, residential = $3, region = $4, address = $5,
+            city = $6, state = $7, zip = $8, status = $9, phone = $10, email = $11,
+            notes = $12, billing_address = $13, site_address = $14, terms = $15,
+            tax_code = $16, out_of_town = $17, updated_at = now()
+      WHERE id = $18`,
+    [...customerValues(input), id]
   );
 }
 
 export async function deleteCustomer(id: number): Promise<void> {
   await q('DELETE FROM customers WHERE id = $1', [id]);
+}
+
+/**
+ * What a customer has had done, read off the quotes and jobs that name it.
+ * Quotes and jobs carry the customer by NAME, not by id — a quote can name a
+ * customer that was never saved — so this is matched the way the builder
+ * matches a saved customer: trimmed, case-insensitive.
+ */
+export interface CustomerActivity {
+  /** Every quote raised for the customer, whatever its stage. */
+  quote_count: number;
+  /** The most recent quote: by issue date, else the date received, else when it was saved. */
+  last_quote: { quote_number: string | null; on_date: string } | null;
+  /** The most recently finished job, by when it was marked complete. */
+  last_job: { quote_number: string | null; on_date: string } | null;
+}
+
+/** The key `listCustomerActivity` files a customer's activity under. */
+export function customerActivityKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/**
+ * Activity for every customer name in one go, keyed by `customerActivityKey`.
+ * Names with no quotes and no jobs have no entry.
+ */
+export async function listCustomerActivity(): Promise<Map<string, CustomerActivity>> {
+  const [counts, lastQuotes, lastJobs] = await Promise.all([
+    q<{ key: string; n: number }>(
+      `SELECT lower(trim(customer)) AS key, count(*)::int AS n
+         FROM quotes GROUP BY 1`
+    ),
+    q<{ key: string; quote_number: string | null; on_date: string }>(
+      `SELECT DISTINCT ON (lower(trim(customer)))
+              lower(trim(customer)) AS key, quote_number,
+              COALESCE(issue_date, date_received, created_at::date)::text AS on_date
+         FROM quotes
+        ORDER BY lower(trim(customer)),
+                 COALESCE(issue_date, date_received, created_at::date) DESC, id DESC`
+    ),
+    q<{ key: string; quote_number: string | null; on_date: string }>(
+      `SELECT DISTINCT ON (lower(trim(customer)))
+              lower(trim(customer)) AS key, quote_number,
+              COALESCE(completed_at::date, end_date, updated_at::date)::text AS on_date
+         FROM projects
+        WHERE status = 'completed'
+        ORDER BY lower(trim(customer)),
+                 COALESCE(completed_at::date, end_date, updated_at::date) DESC, id DESC`
+    ),
+  ]);
+  const out = new Map<string, CustomerActivity>();
+  const entry = (key: string) => {
+    const e = out.get(key) ?? { quote_count: 0, last_quote: null, last_job: null };
+    out.set(key, e);
+    return e;
+  };
+  for (const r of counts) entry(r.key).quote_count = r.n;
+  for (const r of lastQuotes) entry(r.key).last_quote = { quote_number: r.quote_number, on_date: r.on_date };
+  for (const r of lastJobs) entry(r.key).last_job = { quote_number: r.quote_number, on_date: r.on_date };
+  return out;
 }
 
 /* ------------------------------------------------------- Customer contacts */
@@ -3372,15 +3471,59 @@ export interface ContactInput {
   title?: string | null;
   email?: string | null;
   phone?: string | null;
+  mobile?: string | null;
+  is_main?: boolean;
+}
+
+/**
+ * Flagging a contact main unflags the customer's previous one in the same
+ * transaction — the partial unique index would otherwise refuse the second.
+ */
+async function writeContact(
+  input: ContactInput,
+  id: number | undefined
+): Promise<number> {
+  const db = await getDb();
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    if (input.is_main) {
+      await client.query(
+        `UPDATE customer_contacts SET is_main = false
+          WHERE customer_id = $1 AND is_main AND ($2::int IS NULL OR id <> $2)`,
+        [input.customer_id, id ?? null]
+      );
+    }
+    let contactId = id;
+    if (id) {
+      await client.query(
+        `UPDATE customer_contacts
+            SET name = $1, title = $2, email = $3, phone = $4, mobile = $5, is_main = $6
+          WHERE id = $7`,
+        [input.name, input.title ?? null, input.email ?? null, input.phone ?? null,
+         input.mobile ?? null, input.is_main ?? false, id]
+      );
+    } else {
+      const { rows } = await client.query(
+        `INSERT INTO customer_contacts (customer_id, name, title, email, phone, mobile, is_main)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [input.customer_id, input.name, input.title ?? null, input.email ?? null,
+         input.phone ?? null, input.mobile ?? null, input.is_main ?? false]
+      );
+      contactId = (rows[0] as { id: number }).id;
+    }
+    await client.query('COMMIT');
+    return contactId!;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function createContact(input: ContactInput): Promise<number> {
-  const row = await one<{ id: number }>(
-    `INSERT INTO customer_contacts (customer_id, name, title, email, phone)
-     VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-    [input.customer_id, input.name, input.title ?? null, input.email ?? null, input.phone ?? null]
-  );
-  return row!.id;
+  return writeContact(input, undefined);
 }
 
 export async function getContact(id: number): Promise<CustomerContact | undefined> {
@@ -3391,10 +3534,9 @@ export async function updateContact(
   id: number,
   input: Omit<ContactInput, 'customer_id'>
 ): Promise<void> {
-  await q(
-    `UPDATE customer_contacts SET name = $1, title = $2, email = $3, phone = $4 WHERE id = $5`,
-    [input.name, input.title ?? null, input.email ?? null, input.phone ?? null, id]
-  );
+  const existing = await getContact(id);
+  if (!existing) return;
+  await writeContact({ ...input, customer_id: existing.customer_id }, id);
 }
 
 export async function deleteContact(id: number): Promise<void> {

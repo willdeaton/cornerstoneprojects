@@ -541,6 +541,27 @@ layout, which titles the page after whichever group it falls in):
   **Subcontractors**, **Pricing** (the price book, plus units and categories),
   **Non-Working Days** (holidays that drop out of every duration calculation).
 
+**Customers** (`/settings/customers`) is a list page and a page per customer.
+The list (`CustomersTable.tsx`) is one row per `customers` record with its main
+contact, region, last finished job and last estimate — the last two read off
+`projects` and `quotes` by **customer name** (`listCustomerActivity`), since
+neither table carries a customer id; a quote can name a customer that was never
+saved. Region chips count and filter the list; the status filter defaults to
+active only. A row opens `/settings/customers/[id]` (`CustomerEditor.tsx`,
+also the `/new` page): the company card, the billing card and the contacts.
+The rules live in `checkCustomer` (`actions/catalog.ts`): a **residential**
+customer is forced to abbreviation `RES` and region `Core`, `RES` is refused on
+a commercial customer, and the abbreviation's unique index
+(`idx_customers_abbreviation_commercial`) excludes residential rows so every
+homeowner can share the code — the quote-number generator already suffixes a
+second number raised on the same day. At most one contact per customer is
+**main** (partial unique index; flagging one unflags the previous in the same
+transaction). The shared vocabulary — regions, terms, tax codes, the full
+address and the main-contact pick — is `src/lib/customers.ts`; the quote
+builder fills `customer_address` from the billing address (else the full
+address) and the schedule's site cards drive to the site address (else the
+full address).
+
 **Users** holds more than access: role, active flag, hourly rate, **who they
 report to** (drives approval emails), personal/work email, per-user email
 subscription checkboxes, and **Remove from scheduling** — which keeps an

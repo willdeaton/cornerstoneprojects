@@ -191,19 +191,49 @@ export type QuoteVersionWithSnapshot = QuoteVersion & { snapshot: QuoteWithItems
 
 /* ------------------------------------------------------------- Catalogs */
 
+/**
+ * Whether a customer is still one we do business with. Inactive customers stay
+ * on the list and stay searchable — their quotes and jobs still name them — but
+ * the list hides them by default.
+ */
+export type CustomerStatus = 'active' | 'inactive';
+
 /** A reusable customer record that feeds the New Quote customer picker. */
 export interface Customer {
   id: number;
   name: string;
   /**
-   * Unique three-letter customer code (uppercase) used to prefix auto-generated
-   * quote numbers — `XXXMMDDYY`. Null on customers saved before codes existed.
+   * Three-letter customer code (uppercase) used to prefix auto-generated quote
+   * numbers — `XXXMMDDYY`. Unique across commercial customers; every residential
+   * customer shares `RES`. Null on customers saved before codes existed.
    */
   abbreviation: string | null;
+  /**
+   * A homeowner rather than a business. Residential customers are always coded
+   * `RES` and always sit in the Core region, so neither is editable on them.
+   */
+  residential: boolean;
+  /** One of CUSTOMER_REGIONS (src/lib/customers.ts), or null for unassigned. */
+  region: string | null;
+  /** Street line(s). City, state and zip are their own columns. */
   address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  status: CustomerStatus;
   phone: string | null;
   email: string | null;
   notes: string | null;
+  /** Where invoices go when it isn't the street address above. */
+  billing_address: string | null;
+  /** Where the work is when it isn't the street address above. */
+  site_address: string | null;
+  /** Payment terms (Net 30, …) — one of CUSTOMER_TERMS, or null. */
+  terms: string | null;
+  /** Sales-tax treatment — one of CUSTOMER_TAX_CODES, or null. */
+  tax_code: string | null;
+  /** Work for this customer is out of town and priced that way. */
+  out_of_town: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -216,6 +246,9 @@ export interface CustomerContact {
   title: string | null;
   email: string | null;
   phone: string | null;
+  mobile: string | null;
+  /** The person to reach first. At most one per customer. */
+  is_main: boolean;
   created_at: string;
 }
 

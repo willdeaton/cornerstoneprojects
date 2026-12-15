@@ -794,10 +794,33 @@ Your City, ST 00000',
     -- (XXXMMDDYY). Added later, so ADD COLUMN IF NOT EXISTS keeps this safe to
     -- re-run against an existing database.
     ALTER TABLE customers ADD COLUMN IF NOT EXISTS abbreviation TEXT;
-    -- Unique across customers (case-insensitive) so a code always identifies one
-    -- customer. Existing rows have none yet, so NULLs are exempt.
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_abbreviation
-      ON customers(upper(abbreviation)) WHERE abbreviation IS NOT NULL;
+    -- The customer record grew from "name + one address" into the full card the
+    -- Customers page edits: a homeowner flag, a region for crew travel, the
+    -- address split into its parts, an active/inactive status, and a billing
+    -- card (billing + site addresses, terms, tax code, out-of-town pricing).
+    -- The address column keeps the street line; older rows keep whatever was
+    -- typed in it, city and state included, and read fine until edited.
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS residential     BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS region          TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS city            TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS state           TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS zip             TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS status          TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active','inactive'));
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS billing_address TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS site_address    TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS terms           TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS tax_code        TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS out_of_town     BOOLEAN NOT NULL DEFAULT false;
+    CREATE INDEX IF NOT EXISTS idx_customers_status ON customers(status);
+
+    -- Unique across commercial customers (case-insensitive) so a code always
+    -- identifies one customer. Residential customers all share RES, so they sit
+    -- outside the index — the quote-number generator already suffixes a second
+    -- number raised on the same day. Replaces the index that covered every row.
+    DROP INDEX IF EXISTS idx_customers_abbreviation;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_abbreviation_commercial
+      ON customers(upper(abbreviation)) WHERE abbreviation IS NOT NULL AND NOT residential;
 
     CREATE TABLE IF NOT EXISTS customer_contacts (
       id          SERIAL PRIMARY KEY,
@@ -809,6 +832,12 @@ Your City, ST 00000',
       created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_contacts_customer ON customer_contacts(customer_id);
+    -- A second number, and which person to reach first. At most one main
+    -- contact per customer, enforced by the partial index.
+    ALTER TABLE customer_contacts ADD COLUMN IF NOT EXISTS mobile  TEXT;
+    ALTER TABLE customer_contacts ADD COLUMN IF NOT EXISTS is_main BOOLEAN NOT NULL DEFAULT false;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_main
+      ON customer_contacts(customer_id) WHERE is_main;
 
     CREATE TABLE IF NOT EXISTS pricing_items (
       id          SERIAL PRIMARY KEY,
