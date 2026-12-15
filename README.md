@@ -334,8 +334,22 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
 - **Settings** (admins & managers) — a tabbed area with **Company** (name,
   address, phone, email, and website shown on customer-facing quote PDFs),
   **Customers**, **Email** (sender identity for automated notifications), and
-  **Users**. A customer carries its address, its contacts, and a unique
-  three-letter **abbreviation** — the code new quotes are numbered from.
+  **Users**.
+- **Customers** — one list of everyone on the books, and one page per customer.
+  The list reads like a register: abbreviation, main contact, city and state,
+  **region**, the last job finished and the last estimate raised (each with its
+  quote number), how many contacts and estimates, and whether the customer is
+  active. Region chips across the top count the list and filter it; the
+  default view is active customers only, since inactive ones stay listed and
+  searchable rather than deleted. Clicking a row opens the customer's card:
+  the **company** (name, a **residential** tick, the three-letter
+  **abbreviation** new quotes are numbered from, region, street / city / state
+  / zip, status, notes), **billing** (a billing address and a site address when
+  either differs from the street address — quotes use the billing one, the
+  schedule drives to the site one — plus terms, tax code and an out-of-town
+  flag), and the **contacts**, one of whom is the **main** contact the list
+  shows. A residential customer is always coded `RES` and always sits in the
+  Core region; every other abbreviation is unique to its customer.
 
 ## Getting started
 

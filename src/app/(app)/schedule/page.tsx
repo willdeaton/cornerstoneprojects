@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { listProjects, listActiveWorkers, listCustomers } from '@/lib/data';
+import { customerSiteAddress } from '@/lib/customers';
 import {
   listScheduleTasks,
   listCompletedJobTasks,
@@ -164,7 +165,7 @@ export default async function SchedulePage() {
         siteOptions={customers.map((c) => ({
           id: c.id,
           name: c.name,
-          address: c.address,
+          address: customerSiteAddress(c) || null,
         }))}
         // Live jobs, plus the finished ones whose work is in the history that
         // was loaded — a finished job's phases need its row to hang off.

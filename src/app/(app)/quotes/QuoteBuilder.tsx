@@ -33,6 +33,7 @@ import {
 import type { QuoteSyncState } from '@/lib/quote-sync';
 import { QuoteRevisionDialog } from '@/components/quotes/QuoteRevisionDialog';
 import { ABBREVIATION_LENGTH, normalizeAbbreviation, quoteNumberBase } from '@/lib/quote-number';
+import { customerBillingAddress, customerFullAddress } from '@/lib/customers';
 import { quickAddPricingItemAction, quickAddCustomerAction, quickAddContactAction } from '@/app/actions/catalog';
 import { clearQuoteDraft, quoteDraftKey } from '@/lib/quote-draft';
 import { useQuoteDraft } from './useQuoteDraft';
@@ -499,7 +500,7 @@ export function QuoteBuilder({
     const opts = customers.map((c) => ({
       value: String(c.id),
       label: c.name,
-      detail: c.address ?? undefined,
+      detail: customerFullAddress(c) || undefined,
     }));
     if (hasUnsavedCurrent) {
       opts.unshift({
@@ -554,7 +555,7 @@ export function QuoteBuilder({
     setHeader((h) => ({
       ...h,
       customer: c.name,
-      customer_address: c.address ?? '',
+      customer_address: customerBillingAddress(c),
       customer_contact: ct?.name ?? '',
       customer_email: ct?.email ?? '',
       customer_phone: ct?.phone ?? '',
