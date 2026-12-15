@@ -240,18 +240,14 @@ export function PurchaseOrderCard({
             )
           )}
 
-          <p className="text-xs text-brand-gray">New invoices start out billed against it.</p>
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
           )}
         </div>
       ) : status === 'awaiting' ? (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-amber-700">Awaiting the customer&apos;s PO.</p>
-          <p className="text-xs text-brand-gray">
-            {stage === 'ready_to_bill'
-              ? 'This job is waiting to be billed — record the PO number as soon as it arrives, before the invoice goes out.'
-              : 'The customer said one is coming. Record the number here when it lands, and every invoice raised on this job is filled in from it.'}
+          <p className="text-sm font-medium text-amber-700">
+            Awaiting the customer&apos;s PO{stage === 'ready_to_bill' ? ' — record it before the invoice goes out.' : '.'}
           </p>
         </div>
       ) : status === 'none' ? (
@@ -273,15 +269,11 @@ export function PurchaseOrderCard({
           ) : (
             <p className="text-sm text-amber-700">Nobody is named to bill to — add a contact.</p>
           )}
-          <p className="text-xs text-brand-gray">Not flagged as waiting on paperwork.</p>
         </div>
       ) : (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-amber-700">No customer PO on file.</p>
-          <p className="text-xs text-brand-gray">
-            {stage === 'ready_to_bill'
-              ? 'This job is waiting to be billed — record the PO before the invoice goes out, or say that one is on its way or isn’t needed.'
-              : 'Record it as soon as it arrives, or say that one is on its way or that this customer doesn’t issue them.'}
+          <p className="text-sm font-medium text-amber-700">
+            No customer PO on file{stage === 'ready_to_bill' ? ' — record it before the invoice goes out.' : '.'}
           </p>
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>

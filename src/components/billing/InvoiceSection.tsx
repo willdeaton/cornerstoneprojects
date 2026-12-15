@@ -336,7 +336,7 @@ export function InvoiceSection({
 
       {rows.length === 0 ? (
         <p className="py-3 text-center text-sm text-brand-gray">
-          No invoices yet — add the first one below.
+          No invoices yet.
         </p>
       ) : (
         <div className="space-y-3">
