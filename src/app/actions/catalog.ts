@@ -18,9 +18,18 @@ import {
   deletePricingItem,
   createUnit,
   createCategory,
+  type CustomerInput,
 } from '@/lib/data';
 import type { Category, CustomerContact, CustomerWithContacts, PricingItem, Unit } from '@/lib/types';
 import { isValidAbbreviation, normalizeAbbreviation } from '@/lib/quote-number';
+import {
+  CUSTOMER_TAX_CODES,
+  CUSTOMER_TERMS,
+  RESIDENTIAL_ABBREVIATION,
+  RESIDENTIAL_REGION,
+  isCustomerRegion,
+  isCustomerStatus,
+} from '@/lib/customers';
 
 /** Result of a save/delete action. */
 export interface ActionResult {
@@ -93,41 +102,134 @@ export interface CustomerFields {
   id?: number;
   name: string;
   abbreviation?: string | null;
+  residential?: boolean;
+  region?: string | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  status?: string | null;
   phone?: string | null;
   email?: string | null;
   notes?: string | null;
+  billing_address?: string | null;
+  site_address?: string | null;
+  terms?: string | null;
+  tax_code?: string | null;
+  out_of_town?: boolean;
 }
 
-export async function saveCustomerAction(input: CustomerFields): Promise<ActionResult> {
-  await requireManager();
+/** One of a fixed list of choices, or null when blank; anything else is refused. */
+function pickFrom(
+  value: unknown,
+  choices: readonly string[],
+  what: string
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  const v = clean(value);
+  if (v === null) return { ok: true, value: null };
+  if (!choices.includes(v)) return { ok: false, error: `Unknown ${what}.` };
+  return { ok: true, value: v };
+}
+
+/**
+ * Validate the customer card into what the database takes. A residential
+ * customer is always coded RES and always sits in the Core region, whatever
+ * the form sent; a commercial customer may not take RES, since that code is
+ * what says "homeowner" on a quote number.
+ */
+function checkCustomer(
+  input: CustomerFields
+): { ok: true; value: CustomerInput } | { ok: false; error: string } {
   const name = (input.name ?? '').trim();
   if (!name) return { ok: false, error: 'Customer name is required.' };
-  const abbrev = checkAbbreviation(input.abbreviation);
-  if (!abbrev.ok) return { ok: false, error: abbrev.error };
-  const payload = {
-    name,
-    abbreviation: abbrev.value,
-    address: clean(input.address),
-    phone: clean(input.phone),
-    email: clean(input.email),
-    notes: clean(input.notes),
+  const residential = !!input.residential;
+
+  let abbreviation: string | null;
+  if (residential) {
+    abbreviation = RESIDENTIAL_ABBREVIATION;
+  } else {
+    const abbrev = checkAbbreviation(input.abbreviation);
+    if (!abbrev.ok) return abbrev;
+    if (abbrev.value === RESIDENTIAL_ABBREVIATION) {
+      return {
+        ok: false,
+        error: `${RESIDENTIAL_ABBREVIATION} is reserved for residential customers — tick "Residential" or choose another code.`,
+      };
+    }
+    abbreviation = abbrev.value;
+  }
+
+  let region: string | null;
+  if (residential) {
+    region = RESIDENTIAL_REGION;
+  } else {
+    region = clean(input.region);
+    if (region !== null && !isCustomerRegion(region)) return { ok: false, error: 'Unknown region.' };
+  }
+
+  const status = clean(input.status) ?? 'active';
+  if (!isCustomerStatus(status)) return { ok: false, error: 'Unknown status.' };
+
+  const terms = pickFrom(input.terms, CUSTOMER_TERMS, 'terms');
+  if (!terms.ok) return terms;
+  const taxCode = pickFrom(input.tax_code, CUSTOMER_TAX_CODES, 'tax code');
+  if (!taxCode.ok) return taxCode;
+
+  const state = clean(input.state)?.toUpperCase() ?? null;
+  if (state !== null && state.length > 2) return { ok: false, error: 'State is the two-letter code.' };
+
+  return {
+    ok: true,
+    value: {
+      name,
+      abbreviation,
+      residential,
+      region,
+      address: clean(input.address),
+      city: clean(input.city),
+      state,
+      zip: clean(input.zip),
+      status,
+      phone: clean(input.phone),
+      email: clean(input.email),
+      notes: clean(input.notes),
+      billing_address: clean(input.billing_address),
+      site_address: clean(input.site_address),
+      terms: terms.value,
+      tax_code: taxCode.value,
+      out_of_town: !!input.out_of_town,
+    },
   };
+}
+
+/** Both list pages and every customer's own page read the same rows. */
+function revalidateCustomers() {
+  revalidatePath('/settings/customers', 'layout');
+}
+
+/** Returns the saved customer's id, so a new one can open on its own page. */
+export async function saveCustomerAction(
+  input: CustomerFields
+): Promise<ActionResult & { id?: number }> {
+  await requireManager();
+  const checked = checkCustomer(input);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  let id = input.id;
   try {
-    if (input.id) await updateCustomer(input.id, payload);
-    else await createCustomer(payload);
+    if (id) await updateCustomer(id, checked.value);
+    else id = await createCustomer(checked.value);
   } catch (err) {
     if (isUniqueViolation(err)) return { ok: false, error: duplicateMessage(err) };
     throw err;
   }
-  revalidatePath('/settings/customers');
-  return { ok: true };
+  revalidateCustomers();
+  return { ok: true, id };
 }
 
 export async function deleteCustomerAction(id: number): Promise<ActionResult> {
   await requireManager();
   await deleteCustomer(id);
-  revalidatePath('/settings/customers');
+  revalidateCustomers();
   return { ok: true };
 }
 
@@ -140,6 +242,8 @@ export interface ContactFields {
   title?: string | null;
   email?: string | null;
   phone?: string | null;
+  mobile?: string | null;
+  is_main?: boolean;
 }
 
 export async function saveContactAction(input: ContactFields): Promise<ActionResult> {
@@ -151,6 +255,8 @@ export async function saveContactAction(input: ContactFields): Promise<ActionRes
     title: clean(input.title),
     email: clean(input.email),
     phone: clean(input.phone),
+    mobile: clean(input.mobile),
+    is_main: !!input.is_main,
   };
   if (input.id) {
     await updateContact(input.id, fields);
@@ -158,14 +264,14 @@ export async function saveContactAction(input: ContactFields): Promise<ActionRes
     if (!input.customer_id) return { ok: false, error: 'Missing customer.' };
     await createContact({ customer_id: input.customer_id, ...fields });
   }
-  revalidatePath('/settings/customers');
+  revalidateCustomers();
   return { ok: true };
 }
 
 export async function deleteContactAction(id: number): Promise<ActionResult> {
   await requireManager();
   await deleteContact(id);
-  revalidatePath('/settings/customers');
+  revalidateCustomers();
   return { ok: true };
 }
 
@@ -173,7 +279,8 @@ export async function deleteContactAction(id: number): Promise<ActionResult> {
  * Add a customer (and an optional first contact) from the quote builder — any
  * signed-in user, mirroring the price-book quick-add. Returns the saved record
  * with its contacts so the builder can drop it into its in-memory list and
- * select it without a full page reload.
+ * select it without a full page reload. The rest of the customer card — region,
+ * billing — is filled in later on the Customers page.
  */
 export async function quickAddCustomerAction(input: {
   name: string;
@@ -182,20 +289,15 @@ export async function quickAddCustomerAction(input: {
   contact?: { name?: string | null; title?: string | null; email?: string | null; phone?: string | null } | null;
 }): Promise<ActionResult & { customer?: CustomerWithContacts }> {
   await requireUser();
-  const name = (input.name ?? '').trim();
-  if (!name) return { ok: false, error: 'Customer name is required.' };
-  const abbrev = checkAbbreviation(input.abbreviation);
-  if (!abbrev.ok) return { ok: false, error: abbrev.error };
+  const checked = checkCustomer({
+    name: input.name,
+    abbreviation: input.abbreviation,
+    address: input.address,
+  });
+  if (!checked.ok) return { ok: false, error: checked.error };
   let customerId: number;
   try {
-    customerId = await createCustomer({
-      name,
-      abbreviation: abbrev.value,
-      address: clean(input.address),
-      phone: null,
-      email: null,
-      notes: null,
-    });
+    customerId = await createCustomer(checked.value);
   } catch (err) {
     if (isUniqueViolation(err)) return { ok: false, error: duplicateMessage(err) };
     throw err;
@@ -209,13 +311,15 @@ export async function quickAddCustomerAction(input: {
       title: clean(input.contact?.title),
       email: clean(input.contact?.email),
       phone: clean(input.contact?.phone),
+      // The first person on file is the one to reach.
+      is_main: true,
     });
     const ct = await getContact(contactId);
     if (ct) contacts.push(ct);
   }
   const customer = await getCustomer(customerId);
   if (!customer) return { ok: false, error: 'Could not load the new customer.' };
-  revalidatePath('/settings/customers');
+  revalidateCustomers();
   return { ok: true, customer: { ...customer, contacts } };
 }
 
@@ -236,10 +340,12 @@ export async function quickAddContactAction(
     title: clean(input.title),
     email: clean(input.email),
     phone: clean(input.phone),
+    mobile: clean(input.mobile),
+    is_main: !!input.is_main,
   });
   const contact = await getContact(contactId);
   if (!contact) return { ok: false, error: 'Could not load the new contact.' };
-  revalidatePath('/settings/customers');
+  revalidateCustomers();
   return { ok: true, contact };
 }
 

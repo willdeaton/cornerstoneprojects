@@ -1,7 +1,10 @@
 'use client';
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { readListFilters, writeListFilters } from '@/lib/list-state';
 import Link from 'next/link';
+import { jobHref } from '@/lib/origins';
+import { JobDetailsButton } from '@/components/job/JobPanelHost';
 import { shortDate } from '@/lib/format';
 import {
   addDays,
@@ -148,6 +151,26 @@ export interface BoardProject extends ProjectOption {
  * scheduled in that window — then it jumps to the week the next work starts in,
  * so the board never opens blank while a job sits a month out.
  */
+/**
+ * The week one job's work starts in, for a board opened on that job — or null
+ * when it has no phases yet, in which case the board opens where it normally
+ * would and the job sits in the list of the unplanned.
+ */
+function focusAnchor(
+  tasks: ScheduleTaskRow[],
+  projectId: number,
+  holidays: string[]
+): string | null {
+  const own = tasks.filter((t) => t.project_id === projectId);
+  if (own.length === 0) return null;
+  const { windows } = computeSchedule(tasks, { holidays: new Set(holidays) });
+  const starts = own
+    .map((t) => windows.get(t.id)?.start)
+    .filter((s): s is string => !!s)
+    .sort();
+  return starts[0] ?? null;
+}
+
 function initialAnchor(tasks: ScheduleTaskRow[], holidays: string[]): string {
   const now = today();
   if (tasks.length === 0) return now;
@@ -176,6 +199,7 @@ export function ScheduleBoard({
   canUnpublish = false,
   draft,
   finishedProjects = [],
+  focusProjectId = null,
 }: {
   tasks: ScheduleTaskRow[];
   /**
@@ -205,6 +229,11 @@ export function ScheduleBoard({
    * reopening the job — behind a confirmation on every change.
    */
   finishedProjects?: number[];
+  /**
+   * A job to open on: the board narrows to it, unfolds it, and starts on the
+   * week its work begins. Set from `/schedule?job=`, applied once.
+   */
+  focusProjectId?: number | null;
 }) {
   const finished = useMemo(() => new Set(finishedProjects), [finishedProjects]);
   // Work still being planned. Finished jobs are drawn but never counted: their
@@ -213,10 +242,43 @@ export function ScheduleBoard({
   const liveTasks = useMemo(() => tasks.filter((t) => !finished.has(t.project_id)), [tasks, finished]);
 
   const [spanDays, setSpanDays] = useState<number>(DEFAULT_SPAN);
-  const [anchor, setAnchor] = useState<string>(() => initialAnchor(liveTasks, holidays));
-  const [projectFilter, setProjectFilter] = useState<number | 'all'>('all');
+  const [anchor, setAnchor] = useState<string>(() =>
+    focusProjectId != null
+      ? focusAnchor(tasks, focusProjectId, holidays) ?? initialAnchor(liveTasks, holidays)
+      : initialAnchor(liveTasks, holidays)
+  );
+  const [projectFilter, setProjectFilter] = useState<number | 'all'>(focusProjectId ?? 'all');
   /** 'short' narrows the board to phases the crew week hasn't filled yet. */
   const [staffing, setStaffing] = useState<'all' | 'short'>('all');
+
+  // Where the board was left — week, width, filters — comes back after a trip
+  // to a job and back. Skipped when the page was opened on a job: the deep
+  // link says where to look, and it wins over memory.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (focusProjectId == null) {
+      const saved = readListFilters<{
+        anchor: string;
+        spanDays: number;
+        projectFilter: number | 'all';
+        staffing: 'all' | 'short';
+      }>('schedule:board');
+      if (saved) {
+        if (typeof saved.anchor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.anchor)) {
+          setAnchor(saved.anchor);
+        }
+        if (typeof saved.spanDays === 'number' && saved.spanDays > 0) setSpanDays(saved.spanDays);
+        if (saved.projectFilter === 'all' || typeof saved.projectFilter === 'number') {
+          setProjectFilter(saved.projectFilter);
+        }
+        if (saved.staffing === 'all' || saved.staffing === 'short') setStaffing(saved.staffing);
+      }
+    }
+    setRestored(true);
+  }, [focusProjectId]);
+  useEffect(() => {
+    if (restored) writeListFilters('schedule:board', { anchor, spanDays, projectFilter, staffing });
+  }, [restored, anchor, spanDays, projectFilter, staffing]);
   const [editing, setEditing] = useState<Editing>(null);
   /**
    * An edit to a finished job, held back until it's agreed to. The phases of a
@@ -229,7 +291,9 @@ export function ScheduleBoard({
   // Per-job expand/collapse, only for jobs the user has actually clicked. Jobs
   // they haven't touched follow the default below, which tracks the visible
   // range — so paging to a quiet week doesn't leave every row shut.
-  const [openState, setOpenState] = useState<Record<number, boolean>>({});
+  const [openState, setOpenState] = useState<Record<number, boolean>>(() =>
+    focusProjectId != null ? { [focusProjectId]: true } : {}
+  );
 
   const calendar = useMemo(() => ({ holidays: new Set(holidays) }), [holidays]);
   const holidaySet = calendar.holidays;
@@ -292,11 +356,14 @@ export function ScheduleBoard({
       else byProject.set(t.project_id, [t]);
     }
     // With a filter on, only jobs that match it are worth a row; with no
-    // filters, every live job appears.
+    // filters, every live job appears. Picking one job by name is the one
+    // exception: it earns its row even with nothing scheduled yet, since "this
+    // job hasn't been planned" is the answer the picker was asked for.
     const filtering = projectFilter !== 'all' || staffing !== 'all';
+    const picked = staffing === 'all' && projectFilter !== 'all' ? projectFilter : null;
 
     return projects
-      .filter((p) => !filtering || byProject.has(p.id))
+      .filter((p) => !filtering || byProject.has(p.id) || p.id === picked)
       .map((p) => {
         const list = byProject.get(p.id) ?? [];
         const sorted = [...list].sort((a, b) => {
@@ -624,7 +691,7 @@ export function ScheduleBoard({
                             </button>
                             <div className="min-w-0">
                               <Link
-                                href={`/projects/${g.projectId}`}
+                                href={jobHref(g.projectId, { from: 'schedule' })}
                                 className="flex items-center gap-1.5 text-[15px] font-bold leading-tight text-brand-ink hover:text-brand-green-dark"
                               >
                                 {/* The job's own colour, repeated down every row
@@ -638,6 +705,12 @@ export function ScheduleBoard({
                                 <span className={`badge ${STATUS_BADGE[g.status]}`}>
                                   {PROJECT_STATUS_LABELS[g.status]}
                                 </span>
+                                {/* The job in a side panel — status, money,
+                                    notes, billing — without leaving the board. */}
+                                <JobDetailsButton
+                                  projectId={g.projectId}
+                                  className="rounded px-1 text-[11px] font-semibold text-brand-green-dark hover:underline"
+                                />
                                 {g.onHold && !over && (
                                   <OnHoldBadge reason={g.onHoldReason} since={g.onHoldSince} />
                                 )}

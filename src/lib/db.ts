@@ -1,4 +1,5 @@
 import 'server-only';
+import { readFileSync } from 'node:fs';
 import { Client, Pool, types } from 'pg';
 import { ensureSeed } from './seed';
 import { ensureAdminAccount } from './admin-account';
@@ -34,11 +35,55 @@ function needsSsl(url: string): boolean {
   return !/localhost|127\.0\.0\.1/.test(url) || process.env.PGSSL === 'true';
 }
 
+/*
+ * TLS to the database.
+ *
+ * Encrypted whenever the host is not local. Whether the server's certificate
+ * is also *verified* depends on what the operator gave us:
+ *   - PGSSL_CA        : the CA certificate itself, PEM text (newlines may be
+ *                       written as \n, as platform env editors tend to need)
+ *   - PGSSLROOTCERT   : a path to that PEM file (libpq's own variable)
+ *   - sslmode=verify-full in DATABASE_URL, or PGSSL_VERIFY=true: verify
+ *                       against the system's trusted CAs (right for a provider
+ *                       whose certificate is publicly issued)
+ * With none of those the connection is encrypted but the certificate is
+ * taken on trust, which is how most hosted Postgres (Railway included, with
+ * its self-signed certificate) comes out of the box. It is said once in the
+ * log so nobody mistakes it for verified.
+ */
+type SslConfig = { ca?: string; rejectUnauthorized: boolean } | undefined;
+
+let warnedUnverified = false;
+function sslConfig(url: string): SslConfig {
+  if (!needsSsl(url)) return undefined;
+
+  let ca = (process.env.PGSSL_CA ?? '').trim().replace(/\\n/g, '\n');
+  if (!ca && process.env.PGSSLROOTCERT) {
+    try {
+      ca = readFileSync(process.env.PGSSLROOTCERT, 'utf8');
+    } catch (err) {
+      console.error(`[db] could not read PGSSLROOTCERT (${process.env.PGSSLROOTCERT}):`, err);
+    }
+  }
+  if (ca) return { ca, rejectUnauthorized: true };
+  if (/sslmode=verify-full/.test(url) || process.env.PGSSL_VERIFY === 'true') {
+    return { rejectUnauthorized: true };
+  }
+  if (!warnedUnverified) {
+    warnedUnverified = true;
+    console.warn(
+      '[db] TLS to Postgres is encrypted but the server certificate is not verified. ' +
+        'Give the CA with PGSSL_CA or PGSSLROOTCERT, or set PGSSL_VERIFY=true for a publicly issued certificate.'
+    );
+  }
+  return { rejectUnauthorized: false };
+}
+
 function createPool(): Pool {
   const url = process.env.DATABASE_URL || DEFAULT_URL;
   return new Pool({
     connectionString: url,
-    ssl: needsSsl(url) ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig(url),
     max: 10,
   });
 }
@@ -55,7 +100,7 @@ export function createListenerClient(): Client {
   const url = process.env.DATABASE_URL || DEFAULT_URL;
   return new Client({
     connectionString: url,
-    ssl: needsSsl(url) ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig(url),
   });
 }
 
@@ -101,6 +146,10 @@ async function migrate(pool: Pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       expires_at TIMESTAMPTZ NOT NULL
     );
+    -- When the person behind the session last did something, as reported by
+    -- the browser. A session idle past the policy in lib/session-policy.ts is
+    -- refused even though expires_at is still ahead (see getCurrentUser).
+    ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
     CREATE TABLE IF NOT EXISTS quotes (
       id            SERIAL PRIMARY KEY,
@@ -687,6 +736,28 @@ Your City, ST 00000',
       via TEXT NOT NULL DEFAULT 'app' CHECK (via IN ('app','email')),
       PRIMARY KEY (user_id, week_start)
     );
+    -- The legacy SMTP secret is never read (delivery is the provider's HTTP
+    -- API, keyed from the environment), so nothing is lost by not keeping a
+    -- password in the database. Wiped once here; the settings code no longer
+    -- writes it.
+    UPDATE email_settings SET smtp_password = NULL, smtp_user = NULL
+     WHERE smtp_password IS NOT NULL OR smtp_user IS NOT NULL;
+
+    -- The audit log. See lib/audit.ts. Append-only; actor and target are
+    -- kept as plain ids (no FK) so deleting a user keeps what was done to and
+    -- by them on the record.
+    CREATE TABLE IF NOT EXISTS auth_events (
+      id        SERIAL PRIMARY KEY,
+      at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+      kind      TEXT NOT NULL,
+      actor_id  INTEGER,
+      target_id INTEGER,
+      email     TEXT,
+      ip        TEXT,
+      detail    JSONB
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_events_at ON auth_events(at DESC);
+
     CREATE TABLE IF NOT EXISTS time_approval_tokens (
       token_hash TEXT PRIMARY KEY,
       manager_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -726,10 +797,33 @@ Your City, ST 00000',
     -- (XXXMMDDYY). Added later, so ADD COLUMN IF NOT EXISTS keeps this safe to
     -- re-run against an existing database.
     ALTER TABLE customers ADD COLUMN IF NOT EXISTS abbreviation TEXT;
-    -- Unique across customers (case-insensitive) so a code always identifies one
-    -- customer. Existing rows have none yet, so NULLs are exempt.
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_abbreviation
-      ON customers(upper(abbreviation)) WHERE abbreviation IS NOT NULL;
+    -- The customer record grew from "name + one address" into the full card the
+    -- Customers page edits: a homeowner flag, a region for crew travel, the
+    -- address split into its parts, an active/inactive status, and a billing
+    -- card (billing + site addresses, terms, tax code, out-of-town pricing).
+    -- The address column keeps the street line; older rows keep whatever was
+    -- typed in it, city and state included, and read fine until edited.
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS residential     BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS region          TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS city            TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS state           TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS zip             TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS status          TEXT NOT NULL DEFAULT 'active'
+      CHECK (status IN ('active','inactive'));
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS billing_address TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS site_address    TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS terms           TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS tax_code        TEXT;
+    ALTER TABLE customers ADD COLUMN IF NOT EXISTS out_of_town     BOOLEAN NOT NULL DEFAULT false;
+    CREATE INDEX IF NOT EXISTS idx_customers_status ON customers(status);
+
+    -- Unique across commercial customers (case-insensitive) so a code always
+    -- identifies one customer. Residential customers all share RES, so they sit
+    -- outside the index — the quote-number generator already suffixes a second
+    -- number raised on the same day. Replaces the index that covered every row.
+    DROP INDEX IF EXISTS idx_customers_abbreviation;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_abbreviation_commercial
+      ON customers(upper(abbreviation)) WHERE abbreviation IS NOT NULL AND NOT residential;
 
     CREATE TABLE IF NOT EXISTS customer_contacts (
       id          SERIAL PRIMARY KEY,
@@ -741,6 +835,12 @@ Your City, ST 00000',
       created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_contacts_customer ON customer_contacts(customer_id);
+    -- A second number, and which person to reach first. At most one main
+    -- contact per customer, enforced by the partial index.
+    ALTER TABLE customer_contacts ADD COLUMN IF NOT EXISTS mobile  TEXT;
+    ALTER TABLE customer_contacts ADD COLUMN IF NOT EXISTS is_main BOOLEAN NOT NULL DEFAULT false;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_main
+      ON customer_contacts(customer_id) WHERE is_main;
 
     CREATE TABLE IF NOT EXISTS pricing_items (
       id          SERIAL PRIMARY KEY,
@@ -1166,6 +1266,118 @@ Your City, ST 00000',
   await migrateWarehouseDays(pool);
   await migrateSiteDays(pool);
   await migrateReceipts(pool);
+  await migrateQuoteVersions(pool);
+  await migratePurchaseOrderStatus(pool);
+}
+
+/* ====================================================================
+ * Quote versions — what an estimate looked like before it was changed.
+ *
+ * A quote is edited many times between the first draft and the day it is
+ * sold or lost: a price corrected, a line added after a walkthrough, the
+ * terms tightened. The quotes row only ever holds the latest of those, so
+ * "what did we send them last month?" had no answer. This table keeps one.
+ *
+ * One row per saved version. The snapshot is the whole quote as it stood
+ * after that save — the header and every line item — as JSON, built by
+ * Postgres from the rows themselves (QUOTE_SNAPSHOT_SQL) so a snapshot
+ * written by the app and one written by the backfill below are the same
+ * shape to the byte. `summary` and `changes` describe what moved since the
+ * version before; they are computed once, at write time, so the history
+ * list never has to open two snapshots to say what happened between them.
+ *
+ * Existing quotes are backfilled with a version 1 of the quote as it stands
+ * when the table first appears: there is nothing earlier to recover, but
+ * the first edit after this has something to be a change *from*.
+ * ==================================================================== */
+
+/**
+ * The JSON snapshot of one quote, for a query where `q` is the quotes row.
+ * The header columns as they are, plus `line_items` in document order —
+ * exactly the shape `getQuoteWithItems` returns, so a snapshot renders with
+ * the same document component as the live quote.
+ */
+export const QUOTE_SNAPSHOT_SQL = `
+  to_jsonb(q) || jsonb_build_object(
+    'line_items',
+    COALESCE(
+      (SELECT jsonb_agg(to_jsonb(li) ORDER BY li.position, li.id)
+         FROM quote_line_items li
+        WHERE li.quote_id = q.id),
+      '[]'::jsonb
+    )
+  )`;
+
+async function migrateQuoteVersions(pool: Pool) {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS quote_versions (
+      id         SERIAL PRIMARY KEY,
+      quote_id   INTEGER NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
+      version    INTEGER NOT NULL,
+      snapshot   JSONB NOT NULL,
+      summary    TEXT NOT NULL,
+      changes    JSONB NOT NULL DEFAULT '[]'::jsonb,
+      changed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (quote_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_quote_versions_quote
+      ON quote_versions(quote_id, version DESC);
+
+    -- Baseline every quote that has no history yet, dated from its last save
+    -- so the list reads "as of" the right day rather than the day the table
+    -- was created.
+    INSERT INTO quote_versions (quote_id, version, snapshot, summary, changes, changed_by, created_at)
+    SELECT q.id, 1, ${QUOTE_SNAPSHOT_SQL}, 'Quote as it stood when change tracking began',
+           '[]'::jsonb, NULL, q.updated_at
+      FROM quotes q
+     WHERE NOT EXISTS (SELECT 1 FROM quote_versions v WHERE v.quote_id = q.id);
+  `);
+}
+
+/* ====================================================================
+ * The PO question, asked at the sale.
+ *
+ * A PO used to be something that turned up on the billing desk — or
+ * didn't, and the desk flagged the job as having none. But "none" was
+ * hiding two different situations: a customer who is sending one and
+ * hasn't yet, and a customer who never issues them and simply wants the
+ * invoice sent to somebody. The first is paperwork to chase; the second is
+ * a name to bill to. So the question is asked the moment a quote is marked
+ * sold, and the answer is kept here.
+ *
+ *   po_status — 'received' when a number is on file (kept in step by the
+ *               writer: a number always means received), 'awaiting' for a
+ *               PO on its way, 'none' for a customer who doesn't issue them.
+ *               NULL on jobs sold before the question existed; those read
+ *               as they always did — no PO on file.
+ *   billing_contact_* — who the invoice goes to when there is no PO. The id
+ *               points at the customer's contact while it exists; the name,
+ *               email and phone are copied so the job keeps saying who to
+ *               bill after the contact is edited or deleted.
+ *
+ * Lives after customer_contacts is created, which the FK needs.
+ * ==================================================================== */
+async function migratePurchaseOrderStatus(pool: Pool) {
+  await pool.query(`
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS po_status TEXT;
+    ALTER TABLE projects DROP CONSTRAINT IF EXISTS projects_po_status_check;
+    ALTER TABLE projects ADD CONSTRAINT projects_po_status_check
+      CHECK (po_status IS NULL OR po_status IN ('received', 'awaiting', 'none'));
+
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS billing_contact_id INTEGER
+      REFERENCES customer_contacts(id) ON DELETE SET NULL;
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS billing_contact_name  TEXT;
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS billing_contact_email TEXT;
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS billing_contact_phone TEXT;
+
+    -- A job with a PO number already on file has, by definition, received it.
+    UPDATE projects
+       SET po_status = 'received'
+     WHERE po_status IS NULL
+       AND po_number IS NOT NULL
+       AND btrim(po_number) <> '';
+  `);
 }
 
 /* ====================================================================

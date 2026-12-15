@@ -9,6 +9,7 @@ import {
   billingVariance,
   contractLocked,
   poOverrun,
+  purchaseOrderStatus,
   BILLING_STAGE_LABELS,
   type BillingStage,
   type BillingSummary,
@@ -21,6 +22,8 @@ import { BillingStageControls } from '@/components/billing/BillingStageControls'
 import { InvoiceSection } from '@/components/billing/InvoiceSection';
 import { PurchaseOrderCard } from '@/components/billing/PurchaseOrderCard';
 import { listJobInvoicesAction } from '@/app/actions/billing';
+import { jobHref } from '@/lib/origins';
+import { JobDetailsButton, JobPanelProvider } from '@/components/job/JobPanelHost';
 
 /**
  * The billing desk's list of jobs — a queue you can work *in*, not one that
@@ -161,6 +164,8 @@ function flags(row: DeskRow) {
   const { project: p, summary: s } = row;
   return {
     needsPo: awaitingPurchaseOrder(s.stage, p),
+    // Which kind of "no PO": one the customer said is coming, or nobody has said.
+    poAwaiting: awaitingPurchaseOrder(s.stage, p) && purchaseOrderStatus(p) === 'awaiting',
     poOver: poOverrun(p, s.invoiced),
     variance: billingVariance(s),
     unbilled: s.unbilled > 0,
@@ -172,12 +177,15 @@ export function BillingDesk({
   rows,
   /** Which pipeline tab this is — screen chrome, so the printout says it in words. */
   tabLabel,
+  /** A job to arrive on with its row already open (`/billing?job=`). */
+  initialOpenId = null,
 }: {
   rows: DeskRow[];
   tabLabel?: string;
+  initialOpenId?: number | null;
 }) {
   /** Which job is open. One at a time — this is a work queue, not a report. */
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(initialOpenId);
   const [ledgers, setLedgers] = useState<Record<number, ProjectInvoiceWithFile[]>>({});
   const [loadingId, setLoadingId] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -202,6 +210,15 @@ export function BillingDesk({
       setLoadingId(null);
     }
   }, []);
+
+  // Arriving on a job: its ledger loads as if the row had been clicked, and
+  // the row is brought into view — it may be well down the queue.
+  useEffect(() => {
+    if (initialOpenId == null) return;
+    void load(initialOpenId);
+    const el = document.getElementById(`billing-row-${initialOpenId}`);
+    el?.scrollIntoView({ block: 'center' });
+  }, [initialOpenId, load]);
 
   function toggle(projectId: number) {
     if (openId === projectId) {
@@ -277,7 +294,15 @@ export function BillingDesk({
         if (attention === 'variance' && !f.variance && !f.unbilled) return false;
       }
       if (!q) return true;
-      return [p.customer, p.name, p.quote_number, p.category, p.location, p.po_number]
+      return [
+        p.customer,
+        p.name,
+        p.quote_number,
+        p.category,
+        p.location,
+        p.po_number,
+        p.billing_contact_name,
+      ]
         .filter((v): v is string => Boolean(v))
         .some((v) => v.toLowerCase().includes(q));
     });
@@ -317,6 +342,9 @@ export function BillingDesk({
   }
 
   return (
+    // The job panel opens off any row, so the whole desk sits inside its
+    // provider; the panel's own links carry `from=billing` back here.
+    <JobPanelProvider from="billing">
     <div>
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">
         <input
@@ -447,10 +475,10 @@ export function BillingDesk({
                       </th>
                     );
                   })}
-                  {/* The disclosure column: a control, so it has no label and
+                  {/* The disclosure column: controls, so it has no label and
                       never prints. */}
-                  <th className="no-print w-10 px-3 py-2.5">
-                    <span className="sr-only">Bill this job</span>
+                  <th className="no-print w-28 px-3 py-2.5">
+                    <span className="sr-only">Job details, and bill this job</span>
                   </th>
                 </tr>
               </thead>
@@ -474,6 +502,7 @@ export function BillingDesk({
         </div>
       )}
     </div>
+    </JobPanelProvider>
   );
 }
 
@@ -515,6 +544,7 @@ function BillingDeskRow({
   return (
     <>
       <tr
+        id={`billing-row-${p.id}`}
         onClick={onToggle}
         className={`cursor-pointer border-b border-surface-line transition-colors duration-100 hover:bg-black/[0.02] ${
           open ? 'bg-black/[0.02]' : 'last:border-0'
@@ -583,7 +613,11 @@ function BillingDeskRow({
         {/* The row behind it already toggles for the mouse; this is the real
             control — focusable, labelled, and what a keyboard or a screen
             reader uses. */}
-        <td className="no-print px-3 py-3 text-right">
+        <td className="no-print whitespace-nowrap px-3 py-3 text-right">
+          {/* The job itself, without leaving the queue — the question a row
+              can't answer ("what is this job, where is it, who was on it")
+              used to cost a trip to the job page and the way back. */}
+          <JobDetailsButton projectId={p.id} />
           <button
             type="button"
             aria-expanded={open}
@@ -684,12 +718,18 @@ function BillingDeskRow({
               )}
             </div>
 
-            <div className="mt-4 border-t border-surface-line pt-3">
+            <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-surface-line pt-3 text-xs font-semibold">
+              <JobDetailsButton
+                projectId={p.id}
+                label="Job details"
+                className="text-brand-green-dark hover:underline"
+                title="The schedule, notes, time and files on this job — without leaving the desk"
+              />
               <Link
-                href={`/projects/${p.id}`}
-                className="text-xs font-semibold text-brand-green-dark hover:underline"
+                href={jobHref(p.id, { from: 'billing' })}
+                className="text-brand-green-dark hover:underline"
               >
-                Open the job for everything else →
+                Open the full job →
               </Link>
             </div>
           </td>
@@ -710,7 +750,7 @@ function RowFlags({ row, flags: f }: { row: DeskRow; flags: ReturnType<typeof fl
   const notes: string[] = [];
 
   if (s.stage === 'on_hold' && row.holdReason) notes.push(`On hold — ${row.holdReason}`);
-  if (f.needsPo) notes.push('No customer PO on file');
+  if (f.needsPo) notes.push(f.poAwaiting ? 'Awaiting customer PO' : 'No customer PO on file');
   if (f.poOver != null) notes.push(`${money(f.poOver)} over PO ${p.po_number}`);
   if (f.unbilled) notes.push(`${money(s.unbilled)} raised, not sent`);
   if (f.variance === 'short') notes.push(`${money(s.uninvoiced)} uninvoiced`);

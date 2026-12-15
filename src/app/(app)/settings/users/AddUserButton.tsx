@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Modal } from '@/components/Modal';
 import { createUserAction, type UserFormState } from '@/app/actions/users';
 import { SubscriptionFields } from './SubscriptionFields';
+import { MIN_PASSWORD_LENGTH } from '@/lib/password-policy';
 
 export function AddUserButton({
   canGrantAdmin,
@@ -39,7 +40,14 @@ export function AddUserButton({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="label">Temp Password</label>
-              <input name="password" className="input" required minLength={6} placeholder="min 6 chars" />
+              <input
+                name="password"
+                className="input"
+                required
+                minLength={MIN_PASSWORD_LENGTH}
+                placeholder={`min ${MIN_PASSWORD_LENGTH} chars`}
+                autoComplete="off"
+              />
             </div>
             <div>
               <label className="label">Role</label>

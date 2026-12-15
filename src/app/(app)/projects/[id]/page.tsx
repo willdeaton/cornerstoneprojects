@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import {
   getProjectHubCounts,
   listInvoiceTallies,
@@ -12,6 +11,7 @@ import { money, shortDate } from '@/lib/format';
 import { BillingStageBadge, OnHoldBadge } from '@/components/ui';
 import { loadProject, requireJobUser, canBill } from './job';
 import { StatusProgress } from './StatusProgress';
+import { TabLink } from './TabLink';
 import { OnHoldControl } from '@/app/(app)/schedule/OnHoldControl';
 
 export const dynamic = 'force-dynamic';
@@ -243,39 +243,5 @@ function DateRow({
         ))}
       </div>
     </div>
-  );
-}
-
-function TabLink({
-  href,
-  label,
-  value,
-  badge,
-  hint,
-}: {
-  href: string;
-  label: string;
-  value: string;
-  badge?: React.ReactNode;
-  /** A second line under the value, for something worth knowing before you
-   *  open the tab — a contract value that has been revised, say. */
-  hint?: string;
-}) {
-  return (
-    <li>
-      <Link
-        href={href}
-        className="flex items-start justify-between gap-3 py-2.5 text-sm transition hover:text-brand-green-dark"
-      >
-        <span className="font-medium text-brand-ink">{label}</span>
-        <span className="text-right text-xs text-brand-gray">
-          <span className="flex items-center justify-end gap-2">
-            {badge}
-            {value}
-          </span>
-          {hint && <span className="tnum mt-0.5 block">{hint}</span>}
-        </span>
-      </Link>
-    </li>
   );
 }

@@ -1,8 +1,13 @@
 import Link from 'next/link';
 import { money, shortDate } from '@/lib/format';
 import { OnHoldBadge, ProjectStatusBadge } from '@/components/ui';
-import { BackToList } from '@/components/ListMemory';
+import { Suspense } from 'react';
+import { OriginBackLink } from '@/components/ListMemory';
 import { loadProject, loadQuoteRevision, requireJobUser, canBill } from './job';
+import { getJobLifecycleFacts } from '@/lib/data';
+import { billingSummary } from '@/lib/billing';
+import { jobLifecycle } from '@/lib/job-lifecycle';
+import { JobLifecycle } from '@/components/job/JobLifecycle';
 import { QuoteRevisionBanner } from '@/components/billing/QuoteRevisionBanner';
 import { tabsForRole } from './project-tabs';
 import { ProjectTabs } from './ProjectTabs';
@@ -14,9 +19,12 @@ export const dynamic = 'force-dynamic';
  * The frame every tab of a job shares: who the job is for, what it's worth,
  * the two dates that don't move, and the tabs themselves.
  *
- * Deliberately only project-row data. Anything that needs another table —
- * hours logged, the projected finish off the phase chain, what's been invoiced
- * — belongs to the tab that owns it, so opening Files doesn't pay for the
+ * Deliberately only project-row data, with one exception: the lifecycle strip
+ * under the figures reads the phase count and the invoice tally, which is one
+ * indexed query (`getJobLifecycleFacts`) — cheap enough to carry on every tab,
+ * and the point of the strip is that it is on every tab. Anything heavier —
+ * hours logged, the projected finish off the phase chain, the ledger itself —
+ * belongs to the tab that owns it, so opening Files doesn't pay for the
  * schedule solver.
  */
 export default async function ProjectLayout({
@@ -30,18 +38,46 @@ export default async function ProjectLayout({
   const { id } = await params;
   const project = await loadProject(id);
   // Null unless this job's quote has been edited since it was sold.
-  const revision = await loadQuoteRevision(project.id);
+  const [revision, facts] = await Promise.all([
+    loadQuoteRevision(project.id),
+    getJobLifecycleFacts(project.id),
+  ]);
+  const biller = canBill(user);
+  const lifecycle = jobLifecycle({
+    projectId: project.id,
+    quoteId: project.quote_id,
+    quoteNumber: project.quote_number,
+    status: project.status,
+    completedAt: project.completed_at,
+    onHold: project.on_hold,
+    onHoldReason: project.on_hold_reason,
+    phaseCount: facts.phaseCount,
+    billing: biller ? billingSummary(project, facts.tally) : null,
+    billingHoldReason: project.billing_hold_reason,
+  });
 
   return (
     <div>
       <div className="mb-5">
-        <BackToList
-          listKey="projects"
-          fallback="/projects"
-          className="text-sm font-medium text-brand-gray hover:text-brand-ink"
+        {/* Returns to wherever the job was opened from — the desk, the
+            schedule, a quote — not always the Projects list. Reads the URL,
+            so it's a client component behind a boundary the layout can keep
+            static. */}
+        <Suspense
+          fallback={
+            <Link
+              href="/projects"
+              className="text-sm font-medium text-brand-gray hover:text-brand-ink"
+            >
+              ← Back to Projects
+            </Link>
+          }
         >
-          ← Back to Projects
-        </BackToList>
+          <OriginBackLink
+            defaultKey="projects"
+            className="text-sm font-medium text-brand-gray hover:text-brand-ink"
+          />
+        </Suspense>
       </div>
 
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -67,7 +103,9 @@ export default async function ProjectLayout({
                 {' · Quote '}
                 {project.quote_id ? (
                   <Link
-                    href={`/quotes/${project.quote_id}/edit`}
+                    // `back=` brings the quote's own "← Back" to this job
+                    // rather than the Quotes list it would otherwise assume.
+                    href={`/quotes/${project.quote_id}/edit?back=/projects/${project.id}`}
                     className="font-medium text-brand-green-dark underline underline-offset-2 hover:text-brand-ink"
                   >
                     {project.quote_number}
@@ -119,6 +157,15 @@ export default async function ProjectLayout({
           value={shortDate(project.hard_finish_date)}
           hint={project.hard_finish_date ? 'Committed' : undefined}
         />
+      </div>
+
+      {/* Where the job is in its life, and the next move. On every tab, like
+          the figures above it — the strip is how you get from this tab to the
+          one the next step happens on. */}
+      <div className="mb-6">
+        <Suspense fallback={null}>
+          <JobLifecycle lifecycle={lifecycle} />
+        </Suspense>
       </div>
 
       <ProjectTabs projectId={project.id} tabs={tabsForRole(user.role)} />

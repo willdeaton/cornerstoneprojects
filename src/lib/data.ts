@@ -1,6 +1,6 @@
 import 'server-only';
 import type { PoolClient } from 'pg';
-import { getDb } from './db';
+import { getDb, QUOTE_SNAPSHOT_SQL } from './db';
 import { payrollTimeZone } from './payroll-week';
 import type {
   Quote,
@@ -21,12 +21,16 @@ import type {
   ProjectInvoiceWithFile,
   ProjectValueChange,
   ValueChangeSource,
+  PurchaseOrderDetails,
+  QuoteVersion,
+  QuoteVersionWithSnapshot,
   InvoiceFile,
   QuoteFile,
   QuoteStatus,
   ProjectStatus,
   Customer,
   CustomerContact,
+  CustomerStatus,
   CustomerWithContacts,
   PricingItem,
   Unit,
@@ -49,6 +53,7 @@ import { isValidSynopsis, SYNOPSIS_ERROR } from './synopsis';
 import { isValidLunchMinutes, LUNCH_ERROR } from './lunch';
 import type { MathLine } from './quote-math';
 import { blockTotals, groupQuoteLines } from './quote-math';
+import { diffQuoteVersions } from './quote-history';
 
 // Re-exported so server callers keep a single import site for the quote math.
 export { lineAmount, groupQuoteLines } from './quote-math';
@@ -75,15 +80,27 @@ export async function one<T = Record<string, unknown>>(
 
 /* ----------------------------------------------------------------- Quotes */
 
+/**
+ * A quote row plus the job it became. `projects.quote_id` is the only link
+ * between the two halves of the app, and it points the wrong way for a list of
+ * quotes to follow, so the job's id is read back onto the quote here — the
+ * first job by id, the same rule `getQuoteSyncPair` applies, and null once the
+ * job is gone.
+ */
+const QUOTE_SELECT = `SELECT quotes.*,
+         (SELECT p.id FROM projects p WHERE p.quote_id = quotes.id ORDER BY p.id LIMIT 1)
+           AS project_id
+    FROM quotes`;
+
 export async function listQuotes(status?: QuoteStatus): Promise<Quote[]> {
   if (status) {
-    return q<Quote>('SELECT * FROM quotes WHERE status = $1 ORDER BY bid_value DESC', [status]);
+    return q<Quote>(`${QUOTE_SELECT} WHERE status = $1 ORDER BY bid_value DESC`, [status]);
   }
-  return q<Quote>('SELECT * FROM quotes ORDER BY bid_value DESC');
+  return q<Quote>(`${QUOTE_SELECT} ORDER BY bid_value DESC`);
 }
 
 export async function getQuote(id: number): Promise<Quote | undefined> {
-  return one<Quote>('SELECT * FROM quotes WHERE id = $1', [id]);
+  return one<Quote>(`${QUOTE_SELECT} WHERE quotes.id = $1`, [id]);
 }
 
 /*
@@ -103,8 +120,20 @@ export async function deleteQuote(id: number): Promise<void> {
   await q('DELETE FROM quotes WHERE id = $1', [id]);
 }
 
-/** Mark a quote sold and create a matching project. Returns new project id. */
-export async function convertQuoteToProject(id: number): Promise<number | null> {
+/**
+ * Mark a quote sold and create a matching project. Returns new project id.
+ *
+ * `po` is the answer to the PO question the sale dialog asks — the customer's
+ * PO if it came with the award, or that one is on its way, or that this
+ * customer doesn't issue them and the invoice goes to a named contact. It is
+ * written in the same transaction as the job, so a job never exists for a
+ * moment without its answer. Omitted by callers that never asked (the job
+ * then reads as it always did: no PO on file).
+ */
+export async function convertQuoteToProject(
+  id: number,
+  po?: PurchaseOrderDetails | null
+): Promise<number | null> {
   const db = await getDb();
   const client = await db.connect();
   try {
@@ -126,8 +155,10 @@ export async function convertQuoteToProject(id: number): Promise<number | null> 
       // drift.
       `INSERT INTO projects
          (quote_id, quote_number, customer, name, category, value, status, site_address,
-          quote_synced_value)
-       VALUES ($1,$2,$3,$4,$5,$6,'not_started',$7,$8) RETURNING id`,
+          quote_synced_value,
+          po_status, po_number, po_amount, po_date,
+          billing_contact_id, billing_contact_name, billing_contact_email, billing_contact_phone)
+       VALUES ($1,$2,$3,$4,$5,$6,'not_started',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
       [
         id,
         quote.quote_number,
@@ -137,6 +168,14 @@ export async function convertQuoteToProject(id: number): Promise<number | null> 
         quote.bid_value,
         quote.project_location ?? quote.customer_address ?? null,
         quote.bid_value,
+        po?.po_status ?? null,
+        po?.po_number ?? null,
+        po?.po_amount ?? null,
+        po?.po_date ?? null,
+        po?.billing_contact_id ?? null,
+        po?.billing_contact_name ?? null,
+        po?.billing_contact_email ?? null,
+        po?.billing_contact_phone ?? null,
       ]
     );
     const projectId = inserted.rows[0].id as number;
@@ -264,7 +303,7 @@ function headerValues(input: QuoteDocInput, total: number): unknown[] {
 
 export async function createQuoteWithItems(
   input: QuoteDocInput,
-  opts?: { source?: string; week_of?: string | null }
+  opts?: { source?: string; week_of?: string | null; changed_by?: number | null }
 ): Promise<{ id: number; saved: number }> {
   const db = await getDb();
   const client = await db.connect();
@@ -283,6 +322,8 @@ export async function createQuoteWithItems(
     );
     const id = res.rows[0].id as number;
     const saved = await replaceItems(client, id, input.items);
+    // Version 1: the quote as first saved. Everything after is a change from it.
+    await writeQuoteVersion(client, id, 1, 'Quote created', [], opts?.changed_by ?? null);
     await client.query('COMMIT');
     return { id, saved };
   } catch (err) {
@@ -295,12 +336,36 @@ export async function createQuoteWithItems(
 
 export async function updateQuoteWithItems(
   id: number,
-  input: QuoteDocInput
+  input: QuoteDocInput,
+  opts?: { changed_by?: number | null }
 ): Promise<{ saved: number }> {
   const db = await getDb();
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    // What the quote says now, read under the row lock so the version written
+    // at the end of this save is a change from exactly this — two saves
+    // landing together serialize here, and the second's "before" is the
+    // first's "after".
+    const before = await readQuoteWithItems(client, id, true);
+    let latest = before ? await latestQuoteVersion(client, id) : 0;
+    if (before && latest === 0) {
+      // A quote with no history yet (seeded or imported after the table
+      // appeared): what it says before this save is version 1, dated from its
+      // last save, so this change has something to be from. Written NOW,
+      // before the update below — the snapshot is built from the rows as they
+      // stand, and after the update they would already say the new thing.
+      await writeQuoteVersion(
+        client,
+        id,
+        1,
+        'Quote as it stood when change tracking began',
+        [],
+        null,
+        before.updated_at
+      );
+      latest = 1;
+    }
     // bid_value comes from the CUSTOMER-FACING lines, so what matters is
     // whether this save carried any — not whether it carried items at all. A
     // save of nothing but internal worksheet rows would otherwise recompute the
@@ -341,6 +406,25 @@ export async function updateQuoteWithItems(
     );
     await client.query('DELETE FROM quote_line_items WHERE quote_id = $1', [id]);
     const saved = await replaceItems(client, id, input.items);
+
+    // Record the version, if anything actually moved. A save of an untouched
+    // form writes nothing: a history of "nothing changed" entries is noise.
+    if (before) {
+      const after = await readQuoteWithItems(client, id, false);
+      if (after) {
+        const diff = diffQuoteVersions(before, after);
+        if (diff.changes.length > 0) {
+          await writeQuoteVersion(
+            client,
+            id,
+            latest + 1,
+            diff.summary,
+            diff.changes,
+            opts?.changed_by ?? null
+          );
+        }
+      }
+    }
     await client.query('COMMIT');
     return { saved };
   } catch (err) {
@@ -349,6 +433,93 @@ export async function updateQuoteWithItems(
   } finally {
     client.release();
   }
+}
+
+/* ---------------------------------------------------------- Quote versions */
+
+/**
+ * A quote and its lines, read through the caller's transaction client. With
+ * `lock`, the row is taken FOR UPDATE so concurrent saves of the same quote
+ * queue up behind it rather than both diffing against the same stale state.
+ */
+async function readQuoteWithItems(
+  client: PoolClient,
+  id: number,
+  lock: boolean
+): Promise<QuoteWithItems | null> {
+  const head = await client.query<Quote>(
+    `SELECT * FROM quotes WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+    [id]
+  );
+  const quote = head.rows[0];
+  if (!quote) return null;
+  const items = await client.query<QuoteLineItem>(
+    'SELECT * FROM quote_line_items WHERE quote_id = $1 ORDER BY position, id',
+    [id]
+  );
+  return { ...quote, line_items: items.rows };
+}
+
+/** The highest version number a quote has, or 0 with no history yet. */
+async function latestQuoteVersion(client: PoolClient, quoteId: number): Promise<number> {
+  const res = await client.query<{ v: number | null }>(
+    'SELECT MAX(version)::int AS v FROM quote_versions WHERE quote_id = $1',
+    [quoteId]
+  );
+  return res.rows[0]?.v ?? 0;
+}
+
+/**
+ * Snapshot the quote as it is RIGHT NOW in this transaction, under the given
+ * version number. The JSON is built by Postgres from the rows (see
+ * QUOTE_SNAPSHOT_SQL), so a version the app writes and one the migration
+ * backfilled are the same shape. `createdAt` lets a baseline be dated from the
+ * quote's own last save rather than from the moment it was noticed.
+ */
+async function writeQuoteVersion(
+  client: PoolClient,
+  quoteId: number,
+  version: number,
+  summary: string,
+  changes: unknown[],
+  changedBy: number | null,
+  createdAt?: string | null
+): Promise<void> {
+  await client.query(
+    `INSERT INTO quote_versions (quote_id, version, snapshot, summary, changes, changed_by, created_at)
+     SELECT q.id, $2, ${QUOTE_SNAPSHOT_SQL}, $3, $4::jsonb, $5, COALESCE($6::timestamptz, now())
+       FROM quotes q
+      WHERE q.id = $1`,
+    [quoteId, version, summary, JSON.stringify(changes), changedBy, createdAt ?? null]
+  );
+}
+
+/** A quote's saved versions, newest first — without the snapshots. */
+export async function listQuoteVersions(quoteId: number): Promise<QuoteVersion[]> {
+  return q<QuoteVersion>(
+    `SELECT v.id, v.quote_id, v.version, v.summary, v.changes, v.changed_by, v.created_at,
+            u.name AS changed_by_name
+       FROM quote_versions v
+       LEFT JOIN users u ON u.id = v.changed_by
+      WHERE v.quote_id = $1
+      ORDER BY v.version DESC`,
+    [quoteId]
+  );
+}
+
+/** One saved version with the quote exactly as it was, for the version page. */
+export async function getQuoteVersion(
+  quoteId: number,
+  version: number
+): Promise<QuoteVersionWithSnapshot | undefined> {
+  return one<QuoteVersionWithSnapshot>(
+    `SELECT v.id, v.quote_id, v.version, v.summary, v.changes, v.changed_by, v.created_at,
+            v.snapshot, u.name AS changed_by_name
+       FROM quote_versions v
+       LEFT JOIN users u ON u.id = v.changed_by
+      WHERE v.quote_id = $1 AND v.version = $2`,
+    [quoteId, version]
+  );
 }
 
 /* ---------------------------------------------------- Quote supporting files */
@@ -587,17 +758,34 @@ export async function setProjectOnHold(
  */
 export async function setProjectPurchaseOrder(
   id: number,
-  po: { po_number: string | null; po_amount: number | null; po_date: string | null }
+  po: PurchaseOrderDetails
 ): Promise<void> {
-  const cleared = !po.po_number;
+  // A number always means received; the writer keeps the two in step so no
+  // reader has to reconcile a status that disagrees with the number beside it.
+  const received = !!po.po_number;
   await q(
     `UPDATE projects
-        SET po_number = $1,
-            po_amount = $2,
-            po_date   = $3,
+        SET po_status = $1,
+            po_number = $2,
+            po_amount = $3,
+            po_date   = $4,
+            billing_contact_id    = $5,
+            billing_contact_name  = $6,
+            billing_contact_email = $7,
+            billing_contact_phone = $8,
             updated_at = now()
-      WHERE id = $4`,
-    [po.po_number, cleared ? null : po.po_amount, cleared ? null : po.po_date, id]
+      WHERE id = $9`,
+    [
+      received ? 'received' : po.po_status,
+      po.po_number,
+      received ? po.po_amount : null,
+      received ? po.po_date : null,
+      po.po_status === 'none' ? po.billing_contact_id : null,
+      po.po_status === 'none' ? po.billing_contact_name : null,
+      po.po_status === 'none' ? po.billing_contact_email : null,
+      po.po_status === 'none' ? po.billing_contact_phone : null,
+      id,
+    ]
   );
 }
 
@@ -980,6 +1168,49 @@ export interface BillingProjectRow {
  * Ordered oldest-completion-first, because that's the order the work wants
  * doing — the job that has been sitting longest is the one to bill next.
  */
+/**
+ * What the job's lifecycle strip needs beyond the project row — how many
+ * phases it has, and its invoice tally — in one round trip, so the job layout
+ * can draw the strip on every tab without paying for a phase listing and an
+ * invoice listing to do it.
+ */
+export async function getJobLifecycleFacts(
+  projectId: number
+): Promise<{ phaseCount: number; tally: InvoiceTally }> {
+  const row = await one<{
+    phase_count: number;
+    inv_count: number;
+    billed_count: number;
+    paid_count: number;
+    invoiced_total: string | null;
+    billed_total: string | null;
+    paid_total: string | null;
+  }>(
+    `SELECT
+       (SELECT COUNT(*) FROM schedule_tasks WHERE project_id = $1) AS phase_count,
+       COUNT(i.*)                                             AS inv_count,
+       COUNT(i.*) FILTER (WHERE i.billed OR i.paid)           AS billed_count,
+       COUNT(i.*) FILTER (WHERE i.paid)                       AS paid_count,
+       SUM(i.amount)                                          AS invoiced_total,
+       SUM(CASE WHEN i.billed OR i.paid THEN i.amount ELSE 0 END) AS billed_total,
+       SUM(CASE WHEN i.paid THEN i.amount ELSE 0 END)         AS paid_total
+     FROM project_invoices i
+     WHERE i.project_id = $1`,
+    [projectId]
+  );
+  return {
+    phaseCount: Number(row?.phase_count ?? 0),
+    tally: {
+      count: Number(row?.inv_count ?? 0),
+      billedCount: Number(row?.billed_count ?? 0),
+      paidCount: Number(row?.paid_count ?? 0),
+      invoiced: Number(row?.invoiced_total ?? 0),
+      billed: Number(row?.billed_total ?? 0),
+      paid: Number(row?.paid_total ?? 0),
+    },
+  };
+}
+
 export async function listBillingProjects(): Promise<BillingProjectRow[]> {
   const rows = await q<
     Project & {
@@ -2607,7 +2838,7 @@ export async function getDashboard(): Promise<DashboardData> {
  */
 export async function getBackupData(from: string, to: string): Promise<BackupData> {
   const quotes = await q<Quote>(
-    `SELECT * FROM quotes
+    `${QUOTE_SELECT}
       WHERE COALESCE(issue_date, created_at::date) BETWEEN $1 AND $2
       ORDER BY COALESCE(issue_date, created_at::date), id`,
     [from, to]
@@ -3048,9 +3279,9 @@ export async function listDirectReports(managerId: number): Promise<UserRow[]> {
  */
 export async function getUserManagerInfo(
   id: number
-): Promise<{ role: string; active: number; manager_id: number | null } | undefined> {
-  return one<{ role: string; active: number; manager_id: number | null }>(
-    'SELECT role, active, manager_id FROM users WHERE id = $1',
+): Promise<{ role: string; active: number; manager_id: number | null; email: string } | undefined> {
+  return one<{ role: string; active: number; manager_id: number | null; email: string }>(
+    'SELECT role, active, manager_id, email FROM users WHERE id = $1',
     [id]
   );
 }
@@ -3118,12 +3349,23 @@ export async function quoteNumberExists(quoteNumber: string): Promise<boolean> {
 
 export interface CustomerInput {
   name: string;
-  /** Unique three-letter code, stored uppercase; null when not set. */
+  /** Three-letter code, stored uppercase; null when not set. */
   abbreviation?: string | null;
+  residential?: boolean;
+  region?: string | null;
   address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  status?: CustomerStatus;
   phone?: string | null;
   email?: string | null;
   notes?: string | null;
+  billing_address?: string | null;
+  site_address?: string | null;
+  terms?: string | null;
+  tax_code?: string | null;
+  out_of_town?: boolean;
 }
 
 export async function listCustomers(): Promise<Customer[]> {
@@ -3143,12 +3385,27 @@ export async function getCustomerByName(name: string): Promise<Customer | undefi
   return one<Customer>('SELECT * FROM customers WHERE lower(trim(name)) = lower(trim($1))', [name]);
 }
 
+/** Contacts in the order the customer card lists them: main first, then by name. */
+export async function listContacts(customerId: number): Promise<CustomerContact[]> {
+  return q<CustomerContact>(
+    'SELECT * FROM customer_contacts WHERE customer_id = $1 ORDER BY is_main DESC, name',
+    [customerId]
+  );
+}
+
+/** One customer with its contacts, for the customer's own page. */
+export async function getCustomerWithContacts(id: number): Promise<CustomerWithContacts | undefined> {
+  const customer = await getCustomer(id);
+  if (!customer) return undefined;
+  return { ...customer, contacts: await listContacts(id) };
+}
+
 /** Every customer with its contacts, for the quote builder + settings editor. */
 export async function listCustomersWithContacts(): Promise<CustomerWithContacts[]> {
   const customers = await listCustomers();
   if (customers.length === 0) return [];
   const contacts = await q<CustomerContact>(
-    'SELECT * FROM customer_contacts ORDER BY name'
+    'SELECT * FROM customer_contacts ORDER BY is_main DESC, name'
   );
   const byCustomer = new Map<number, CustomerContact[]>();
   for (const c of contacts) {
@@ -3159,18 +3416,36 @@ export async function listCustomersWithContacts(): Promise<CustomerWithContacts[
   return customers.map((cust) => ({ ...cust, contacts: byCustomer.get(cust.id) ?? [] }));
 }
 
+/** The column list + values a customer row is written from, in one place. */
+function customerValues(input: CustomerInput): unknown[] {
+  return [
+    input.name,
+    input.abbreviation ?? null,
+    input.residential ?? false,
+    input.region ?? null,
+    input.address ?? null,
+    input.city ?? null,
+    input.state ?? null,
+    input.zip ?? null,
+    input.status ?? 'active',
+    input.phone ?? null,
+    input.email ?? null,
+    input.notes ?? null,
+    input.billing_address ?? null,
+    input.site_address ?? null,
+    input.terms ?? null,
+    input.tax_code ?? null,
+    input.out_of_town ?? false,
+  ];
+}
+
 export async function createCustomer(input: CustomerInput): Promise<number> {
   const row = await one<{ id: number }>(
-    `INSERT INTO customers (name, abbreviation, address, phone, email, notes)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [
-      input.name,
-      input.abbreviation ?? null,
-      input.address ?? null,
-      input.phone ?? null,
-      input.email ?? null,
-      input.notes ?? null,
-    ]
+    `INSERT INTO customers
+       (name, abbreviation, residential, region, address, city, state, zip, status,
+        phone, email, notes, billing_address, site_address, terms, tax_code, out_of_town)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+    customerValues(input)
   );
   return row!.id;
 }
@@ -3178,23 +3453,77 @@ export async function createCustomer(input: CustomerInput): Promise<number> {
 export async function updateCustomer(id: number, input: CustomerInput): Promise<void> {
   await q(
     `UPDATE customers
-        SET name = $1, abbreviation = $2, address = $3, phone = $4, email = $5,
-            notes = $6, updated_at = now()
-      WHERE id = $7`,
-    [
-      input.name,
-      input.abbreviation ?? null,
-      input.address ?? null,
-      input.phone ?? null,
-      input.email ?? null,
-      input.notes ?? null,
-      id,
-    ]
+        SET name = $1, abbreviation = $2, residential = $3, region = $4, address = $5,
+            city = $6, state = $7, zip = $8, status = $9, phone = $10, email = $11,
+            notes = $12, billing_address = $13, site_address = $14, terms = $15,
+            tax_code = $16, out_of_town = $17, updated_at = now()
+      WHERE id = $18`,
+    [...customerValues(input), id]
   );
 }
 
 export async function deleteCustomer(id: number): Promise<void> {
   await q('DELETE FROM customers WHERE id = $1', [id]);
+}
+
+/**
+ * What a customer has had done, read off the quotes and jobs that name it.
+ * Quotes and jobs carry the customer by NAME, not by id — a quote can name a
+ * customer that was never saved — so this is matched the way the builder
+ * matches a saved customer: trimmed, case-insensitive.
+ */
+export interface CustomerActivity {
+  /** Every quote raised for the customer, whatever its stage. */
+  quote_count: number;
+  /** The most recent quote: by issue date, else the date received, else when it was saved. */
+  last_quote: { quote_number: string | null; on_date: string } | null;
+  /** The most recently finished job, by when it was marked complete. */
+  last_job: { quote_number: string | null; on_date: string } | null;
+}
+
+/** The key `listCustomerActivity` files a customer's activity under. */
+export function customerActivityKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/**
+ * Activity for every customer name in one go, keyed by `customerActivityKey`.
+ * Names with no quotes and no jobs have no entry.
+ */
+export async function listCustomerActivity(): Promise<Map<string, CustomerActivity>> {
+  const [counts, lastQuotes, lastJobs] = await Promise.all([
+    q<{ key: string; n: number }>(
+      `SELECT lower(trim(customer)) AS key, count(*)::int AS n
+         FROM quotes GROUP BY 1`
+    ),
+    q<{ key: string; quote_number: string | null; on_date: string }>(
+      `SELECT DISTINCT ON (lower(trim(customer)))
+              lower(trim(customer)) AS key, quote_number,
+              COALESCE(issue_date, date_received, created_at::date)::text AS on_date
+         FROM quotes
+        ORDER BY lower(trim(customer)),
+                 COALESCE(issue_date, date_received, created_at::date) DESC, id DESC`
+    ),
+    q<{ key: string; quote_number: string | null; on_date: string }>(
+      `SELECT DISTINCT ON (lower(trim(customer)))
+              lower(trim(customer)) AS key, quote_number,
+              COALESCE(completed_at::date, end_date, updated_at::date)::text AS on_date
+         FROM projects
+        WHERE status = 'completed'
+        ORDER BY lower(trim(customer)),
+                 COALESCE(completed_at::date, end_date, updated_at::date) DESC, id DESC`
+    ),
+  ]);
+  const out = new Map<string, CustomerActivity>();
+  const entry = (key: string) => {
+    const e = out.get(key) ?? { quote_count: 0, last_quote: null, last_job: null };
+    out.set(key, e);
+    return e;
+  };
+  for (const r of counts) entry(r.key).quote_count = r.n;
+  for (const r of lastQuotes) entry(r.key).last_quote = { quote_number: r.quote_number, on_date: r.on_date };
+  for (const r of lastJobs) entry(r.key).last_job = { quote_number: r.quote_number, on_date: r.on_date };
+  return out;
 }
 
 /* ------------------------------------------------------- Customer contacts */
@@ -3205,15 +3534,59 @@ export interface ContactInput {
   title?: string | null;
   email?: string | null;
   phone?: string | null;
+  mobile?: string | null;
+  is_main?: boolean;
+}
+
+/**
+ * Flagging a contact main unflags the customer's previous one in the same
+ * transaction — the partial unique index would otherwise refuse the second.
+ */
+async function writeContact(
+  input: ContactInput,
+  id: number | undefined
+): Promise<number> {
+  const db = await getDb();
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    if (input.is_main) {
+      await client.query(
+        `UPDATE customer_contacts SET is_main = false
+          WHERE customer_id = $1 AND is_main AND ($2::int IS NULL OR id <> $2)`,
+        [input.customer_id, id ?? null]
+      );
+    }
+    let contactId = id;
+    if (id) {
+      await client.query(
+        `UPDATE customer_contacts
+            SET name = $1, title = $2, email = $3, phone = $4, mobile = $5, is_main = $6
+          WHERE id = $7`,
+        [input.name, input.title ?? null, input.email ?? null, input.phone ?? null,
+         input.mobile ?? null, input.is_main ?? false, id]
+      );
+    } else {
+      const { rows } = await client.query(
+        `INSERT INTO customer_contacts (customer_id, name, title, email, phone, mobile, is_main)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [input.customer_id, input.name, input.title ?? null, input.email ?? null,
+         input.phone ?? null, input.mobile ?? null, input.is_main ?? false]
+      );
+      contactId = (rows[0] as { id: number }).id;
+    }
+    await client.query('COMMIT');
+    return contactId!;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function createContact(input: ContactInput): Promise<number> {
-  const row = await one<{ id: number }>(
-    `INSERT INTO customer_contacts (customer_id, name, title, email, phone)
-     VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-    [input.customer_id, input.name, input.title ?? null, input.email ?? null, input.phone ?? null]
-  );
-  return row!.id;
+  return writeContact(input, undefined);
 }
 
 export async function getContact(id: number): Promise<CustomerContact | undefined> {
@@ -3224,10 +3597,9 @@ export async function updateContact(
   id: number,
   input: Omit<ContactInput, 'customer_id'>
 ): Promise<void> {
-  await q(
-    `UPDATE customer_contacts SET name = $1, title = $2, email = $3, phone = $4 WHERE id = $5`,
-    [input.name, input.title ?? null, input.email ?? null, input.phone ?? null, id]
-  );
+  const existing = await getContact(id);
+  if (!existing) return;
+  await writeContact({ ...input, customer_id: existing.customer_id }, id);
 }
 
 export async function deleteContact(id: number): Promise<void> {

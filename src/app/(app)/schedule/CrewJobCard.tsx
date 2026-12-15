@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { jobHref } from '@/lib/origins';
+import { JobDetailsButton } from '@/components/job/JobPanelHost';
 import { Modal } from '@/components/Modal';
 import { dateTime, money, shortDate } from '@/lib/format';
 import {
@@ -418,12 +420,20 @@ export function CrewJobCard({
                 .join(', ')}
             </p>
           )}
-          <Link
-            href={`/projects/${task.project_id}`}
-            className="mt-1 inline-block text-xs font-medium text-brand-green-dark hover:underline"
-          >
-            Open the job →
-          </Link>
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-medium">
+            <JobDetailsButton
+              projectId={task.project_id}
+              label="Job details"
+              className="text-brand-green-dark hover:underline"
+              title="The whole job beside this card — its phases, billing, notes and files"
+            />
+            <Link
+              href={jobHref(task.project_id, { from: 'schedule' })}
+              className="text-brand-green-dark hover:underline"
+            >
+              Open the full job →
+            </Link>
+          </div>
         </div>
 
         {/* The days the phase runs, a week at a time. The days somebody is

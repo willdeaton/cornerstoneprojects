@@ -12,6 +12,7 @@ import {
 } from '@/lib/schedule-data';
 import { addDays, today, weekStart } from '@/lib/schedule-math';
 import { TvBoard } from './TvBoard';
+import { KeepSessionAlive } from '@/components/KeepSessionAlive';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,8 +37,11 @@ const DEFAULT_WEEKS = 3;
  *
  * It is still a signed-in page — the whole company's jobs, customers and crew
  * are on it — so the TV signs in once, as a manager or admin, and stays signed
- * in (sessions last 30 days). An employee who lands here goes to their own
- * schedule instead, which is the same line the rest of the app draws.
+ * in: sessions last 30 days, and while the board is on a screen it keeps its
+ * own session alive (KeepSessionAlive) so the app's idle sign-out, which is
+ * for a desk somebody walked away from, leaves the wall alone. An employee who
+ * lands here goes to their own schedule instead, which is the same line the
+ * rest of the app draws.
  *
  * The URL takes the settings a wall screen actually needs:
  *   /tv                          all three screens, rotating
@@ -91,25 +95,29 @@ export default async function TvPage({
   const finishedProjects = [...new Set(finishedTasks.map((t) => t.project_id))];
 
   return (
-    <TvBoard
-      tasks={tasks}
-      warehouse={warehouse}
-      sites={sites}
-      workers={workers.map((w) => ({ id: w.id, name: w.name, schedulable: w.schedulable }))}
-      // Live jobs, plus the finished ones whose work ran inside the weeks on
-      // screen — a finished job's phases need its row to hang off.
-      projects={projects
-        .filter((p) => p.status !== 'completed' || finishedProjects.includes(p.id))
-        .map((p) => ({ id: p.id, name: p.name, customer: p.customer, status: p.status }))}
-      finishedProjects={finishedProjects}
-      holidays={holidays.map((h) => h.day)}
-      logoSrc={branding.full}
-      serverDay={today()}
-      loadedAt={new Date().toISOString()}
-      panel={panel}
-      rotateSeconds={rotateSeconds}
-      weeks={weeks}
-    />
+    <>
+      {/* A wall screen is idle by nature; this is what keeps it signed in. */}
+      <KeepSessionAlive />
+      <TvBoard
+        tasks={tasks}
+        warehouse={warehouse}
+        sites={sites}
+        workers={workers.map((w) => ({ id: w.id, name: w.name, schedulable: w.schedulable }))}
+        // Live jobs, plus the finished ones whose work ran inside the weeks on
+        // screen — a finished job's phases need its row to hang off.
+        projects={projects
+          .filter((p) => p.status !== 'completed' || finishedProjects.includes(p.id))
+          .map((p) => ({ id: p.id, name: p.name, customer: p.customer, status: p.status }))}
+        finishedProjects={finishedProjects}
+        holidays={holidays.map((h) => h.day)}
+        logoSrc={branding.full}
+        serverDay={today()}
+        loadedAt={new Date().toISOString()}
+        panel={panel}
+        rotateSeconds={rotateSeconds}
+        weeks={weeks}
+      />
+    </>
   );
 }
 

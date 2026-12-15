@@ -18,6 +18,7 @@ import {
   projectFileName,
   safeName,
 } from '@/lib/backup-workbook';
+import { pdfOptions } from '@/lib/pdf-options';
 
 /** ISO date (YYYY-MM-DD) in the browser's local time. */
 export function isoDate(d: Date): string {
@@ -89,13 +90,7 @@ export async function runBackup(
         const el = holder.firstElementChild as HTMLElement;
         await waitForImages(el);
         const blob = await html2pdf()
-          .set({
-            margin: 0,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-            jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
-            pagebreak: { mode: ['css', 'legacy'] },
-          })
+          .set(pdfOptions())
           .from(el)
           .outputPdf('blob');
         const base = `Quote-${safeName(String(q.quote_number || q.id))}`;

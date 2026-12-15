@@ -17,6 +17,7 @@ import {
   setUserManagerAction,
 } from '@/app/actions/users';
 import { SubscriptionFields } from './SubscriptionFields';
+import { MIN_PASSWORD_LENGTH, PASSWORD_RULE } from '@/lib/password-policy';
 
 export function UserRowActions({
   user,
@@ -48,9 +49,13 @@ export function UserRowActions({
     ? ['employee', 'manager', 'admin']
     : ['employee', 'manager'];
 
-  function run(fn: () => Promise<unknown>) {
+  function run(fn: () => Promise<{ ok?: boolean; error?: string } | unknown>) {
     start(async () => {
-      await fn();
+      const res = await fn();
+      // A refusal from the server is shown where the row can see it.
+      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+        window.alert((res as { error?: string }).error ?? 'That change was not allowed.');
+      }
       router.refresh();
     });
   }
@@ -281,19 +286,21 @@ export function UserRowActions({
               className="input"
               value={pw}
               onChange={(e) => setPw(e.target.value)}
-              placeholder="min 6 characters"
+              placeholder={`min ${MIN_PASSWORD_LENGTH} characters`}
+              minLength={MIN_PASSWORD_LENGTH}
               autoFocus
             />
           </div>
           <p className="text-xs text-brand-gray">
-            The user will be signed out of any active sessions and must use the new password.
+            {PASSWORD_RULE} Nothing common or based on their email. The user will be signed out of
+            any active sessions and must use the new password.
           </p>
           {msg && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{msg}</p>}
           <div className="flex justify-end gap-2">
             <button className="btn-secondary" onClick={() => setPwOpen(false)}>
               Cancel
             </button>
-            <button className="btn-primary" onClick={submitPw} disabled={pending || pw.length < 6}>
+            <button className="btn-primary" onClick={submitPw} disabled={pending || pw.length < MIN_PASSWORD_LENGTH}>
               {pending ? 'Saving…' : 'Set Password'}
             </button>
           </div>

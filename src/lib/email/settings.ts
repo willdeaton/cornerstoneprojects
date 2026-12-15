@@ -7,9 +7,6 @@ import type { EmailConfig } from './transport';
  * single-statement run-lock helpers for scheduled jobs.
  */
 
-/** Masked sentinel returned to (and ignored from) the client for secret fields. */
-export const SECRET_MASK = '••••••••';
-
 /** The per-user boolean subscription flags this app supports. */
 export const EMAIL_FLAGS = [
   'receives_new_project_emails',
@@ -21,11 +18,11 @@ export type EmailFlag = (typeof EMAIL_FLAGS)[number];
 
 export interface EmailSettings extends EmailConfig {
   id: number;
-  // Legacy SMTP fields — retained but not used for delivery.
+  // Legacy SMTP columns, from before delivery moved to the provider's HTTP
+  // API. Never read. The credential columns are kept NULL by migrate(); the
+  // host and port are harmless and ride along until a migration drops them.
   smtp_host: string | null;
   smtp_port: number | null;
-  smtp_user: string | null;
-  smtp_password: string | null;
   updated_at: string;
 }
 
@@ -36,55 +33,33 @@ export interface Recipient {
 
 /* -------------------------------------------------------- Settings upsert */
 
+const SETTINGS_COLUMNS = 'id, from_name, from_email, smtp_host, smtp_port, updated_at';
+
 /** Read the singleton settings row (guaranteed to exist after migrate()). */
 export async function getEmailSettings(): Promise<EmailSettings> {
   const db = await getDb();
-  const { rows } = await db.query('SELECT * FROM email_settings WHERE id = 1');
+  const { rows } = await db.query(`SELECT ${SETTINGS_COLUMNS} FROM email_settings WHERE id = 1`);
   return rows[0] as EmailSettings;
 }
 
 export interface EmailSettingsInput {
   from_name?: string;
   from_email?: string;
-  // Secret-ish legacy field; only overwritten when a real value comes in.
-  smtp_password?: string | null;
 }
 
-/**
- * Upsert the singleton settings row. A secret-ish field is only overwritten
- * when the incoming value is truthy AND not the masked sentinel — so
- * re-saving the form (which echoes the mask) never wipes a stored value.
- */
+/** Save the sender identity. The only settings there are; the API key lives in the environment. */
 export async function saveEmailSettings(input: EmailSettingsInput): Promise<EmailSettings> {
   const db = await getDb();
-  const secretIsReal =
-    typeof input.smtp_password === 'string' &&
-    input.smtp_password.length > 0 &&
-    input.smtp_password !== SECRET_MASK;
-
   const { rows } = await db.query(
     `UPDATE email_settings
         SET from_name  = COALESCE($1, from_name),
             from_email = COALESCE($2, from_email),
-            smtp_password = CASE WHEN $3::boolean THEN $4 ELSE smtp_password END,
             updated_at = now()
       WHERE id = 1
-      RETURNING *`,
-    [
-      input.from_name ?? null,
-      input.from_email ?? null,
-      secretIsReal,
-      secretIsReal ? input.smtp_password : null,
-    ]
+      RETURNING ${SETTINGS_COLUMNS}`,
+    [input.from_name ?? null, input.from_email ?? null]
   );
   return rows[0] as EmailSettings;
-}
-
-/** Settings for the API/GET response, with secret fields masked. */
-export function maskSettings(s: EmailSettings): Omit<EmailSettings, 'smtp_password'> & {
-  smtp_password: string;
-} {
-  return { ...s, smtp_password: s.smtp_password ? SECRET_MASK : '' };
 }
 
 /* ------------------------------------------------------- Recipient resolver */

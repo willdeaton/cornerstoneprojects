@@ -13,9 +13,17 @@ import {
   deleteInvoiceFile,
   invoiceBelongsToProject,
   getProject,
+  getContact,
+  getCustomerByName,
+  listCustomersWithContacts,
   recordProjectValueChange,
   listProjectValueChanges,
 } from '@/lib/data';
+import {
+  parsePurchaseOrderForm,
+  withBillingContact,
+  type PurchaseOrderForm,
+} from '@/lib/purchase-order';
 import {
   billingSummary,
   tallyInvoices,
@@ -24,7 +32,9 @@ import {
   type BillingSummary,
 } from '@/lib/billing';
 import { money } from '@/lib/format';
-import type { ProjectInvoiceWithFile, ProjectValueChange } from '@/lib/types';
+import { sniffUpload, UPLOAD_REFUSED } from '@/lib/upload-types';
+import { recordAudit } from '@/lib/audit';
+import type { CustomerContact, ProjectInvoiceWithFile, ProjectValueChange } from '@/lib/types';
 
 /**
  * The billing desk. Only admins and managers get here — the A/R on every job
@@ -123,23 +133,28 @@ export async function setBillingClosedAction(
 
 /* ------------------------------------------------- The customer's PO */
 
-/** The PO as the card hands it over — every field as typed, or blank. */
-export interface PurchaseOrderInput {
-  po_number: string;
-  /** As typed ("$27,500.00"), like an invoice amount. Blank for an open PO. */
-  po_amount: string;
-  /** YYYY-MM-DD from a date input, or blank. */
-  po_date: string;
-}
-
-/** A date input's value, kept only if it really is one (YYYY-MM-DD). */
-function isoDate(raw: string | null | undefined): string | null {
-  const v = String(raw ?? '').trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+/**
+ * Who a job could bill to when there is no PO: the contacts of the customer
+ * it was sold to. Loaded when the PO card opens for editing rather than
+ * shipped with every row of the billing desk. `customer_id` is null when the
+ * job names a customer that was never saved to the list; the card then takes
+ * a typed contact instead.
+ */
+export async function billingContactOptionsAction(
+  projectId: number
+): Promise<{ customer_id: number | null; contacts: CustomerContact[] }> {
+  await requireBiller();
+  const project = await getProject(projectId);
+  if (!project) return { customer_id: null, contacts: [] };
+  const customer = await getCustomerByName(project.customer);
+  if (!customer) return { customer_id: null, contacts: [] };
+  const withContacts = (await listCustomersWithContacts()).find((c) => c.id === customer.id);
+  return { customer_id: customer.id, contacts: withContacts?.contacts ?? [] };
 }
 
 /**
- * Record the customer's PO for a job, or clear it.
+ * Record the customer's PO for a job, say that one is on its way, or say the
+ * customer doesn't issue them and name who to bill instead.
  *
  * The point of it being here rather than on an invoice is timing: the PO
  * normally lands well before anything is billed, and the number written on the
@@ -147,48 +162,30 @@ function isoDate(raw: string | null | undefined): string | null {
  * the day it arrives, it is on file before the billing starts and every invoice
  * raised afterwards is filled in from it.
  *
- * An empty number clears the whole PO — a PO recorded against the wrong job has
- * to be removable, and an authorized amount with no PO behind it is not a fact
- * about anything, which is why the writer drops the figure and the date with it.
+ * The same answer the sale dialog takes, validated the same way (see
+ * `parsePurchaseOrderForm`): a received PO needs its number, a job with no PO
+ * needs somebody to bill. A contact picked from the list is copied from its
+ * record rather than from the name the form sent with it.
  */
 export async function setPurchaseOrderAction(
   projectId: number,
-  input: PurchaseOrderInput
+  input: PurchaseOrderForm
 ): Promise<{ ok: boolean; error?: string }> {
   await requireBiller();
 
-  const number = String(input.po_number ?? '').trim();
-  const rawAmount = String(input.po_amount ?? '').replace(/[$,\s]/g, '');
-
-  let amount: number | null = null;
-  if (rawAmount) {
-    const parsed = parseFloat(rawAmount);
-    if (!Number.isFinite(parsed)) {
-      return {
-        ok: false,
-        error: "Enter what the PO authorizes, or leave it blank if it doesn't say.",
-      };
-    }
-    if (parsed < 0) return { ok: false, error: "A PO can't authorize a negative amount." };
-    // Rounded once, here, so the figure stored and every variance against it
-    // agree — the same rule the contract value goes in under.
-    amount = Math.round(parsed * 100) / 100;
-  }
-
-  // Nothing to hang an amount or a date on. Said rather than silently dropped:
-  // somebody who typed a figure and no number meant to record a PO.
-  if (!number && (amount != null || isoDate(input.po_date))) {
-    return { ok: false, error: 'Enter the PO number.' };
+  const parsed = parsePurchaseOrderForm(input);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  let details = parsed.details;
+  if (details.po_status === 'none' && details.billing_contact_id != null) {
+    const contact = await getContact(details.billing_contact_id);
+    if (!contact) return { ok: false, error: 'That contact no longer exists — pick another.' };
+    details = withBillingContact(details, contact);
   }
 
   const project = await getProject(projectId);
   if (!project) return { ok: false, error: 'That job no longer exists.' };
 
-  await setProjectPurchaseOrder(projectId, {
-    po_number: number || null,
-    po_amount: amount,
-    po_date: isoDate(input.po_date),
-  });
+  await setProjectPurchaseOrder(projectId, details);
   revalidateBilling(projectId);
   return { ok: true };
 }
@@ -221,8 +218,17 @@ export async function uploadInvoicePdfAction(
   if (!(file instanceof File) || file.size === 0) return { error: 'Choose a file to attach.' };
   if (file.size > MAX_PDF_BYTES) return { error: 'The invoice file must be under 10 MB.' };
 
-  const mime = file.type || 'application/octet-stream';
   const buf = Buffer.from(await file.arrayBuffer());
+  const kind = sniffUpload(buf, file.name || '');
+  if (!kind) {
+    void recordAudit({
+      kind: 'upload_refused',
+      actorId: user.id,
+      detail: { filename: file.name || 'invoice', claimed: file.type || null },
+    });
+    return { error: UPLOAD_REFUSED };
+  }
+  const mime = kind.mime;
   await setInvoiceFile({
     invoice_id: invoiceId,
     filename: file.name || 'invoice.pdf',

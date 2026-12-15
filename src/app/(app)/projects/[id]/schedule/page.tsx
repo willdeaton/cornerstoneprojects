@@ -1,6 +1,7 @@
 import { listSubcontractors, listHolidays, listScheduleTasks, getPublishedVersion, listScheduleChanges } from '@/lib/schedule-data';
 import { loadProject, requireJobUser } from '../job';
 import { ScheduleSection } from '../ScheduleSection';
+import { TabOutLink } from '../TabOutLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,11 @@ export default async function ProjectSchedulePage({
   ]);
 
   return (
-    <ScheduleSection
+    <div>
+      {/* The same phases on the whole-company board, filtered to this job —
+          where its crew gets booked against everyone else's. */}
+      <TabOutLink href={`/schedule?job=${id}`} label="Open on the schedule board" />
+      <ScheduleSection
       project={{
         id: project.id,
         name: project.name,
@@ -55,5 +60,6 @@ export default async function ProjectSchedulePage({
       changes={changes}
       canUnpublish={user.role === 'admin'}
     />
+    </div>
   );
 }

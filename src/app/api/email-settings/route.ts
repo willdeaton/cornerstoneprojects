@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { getEmailSettings, saveEmailSettings, maskSettings } from '@/lib/email/settings';
+import { getEmailSettings, saveEmailSettings } from '@/lib/email/settings';
 
 export const runtime = 'nodejs';
 
@@ -13,12 +13,12 @@ async function requireManager() {
   return { user };
 }
 
-/** GET — return settings with any secret field MASKED. */
+/** GET — the sender identity. Nothing secret lives here. */
 export async function GET() {
   const { error } = await requireManager();
   if (error) return error;
   const settings = await getEmailSettings();
-  return NextResponse.json({ settings: maskSettings(settings) });
+  return NextResponse.json({ settings });
 }
 
 /** PUT — save sender identity (guarded behind admin/manager). */
@@ -37,8 +37,6 @@ export async function PUT(req: Request) {
   const saved = await saveEmailSettings({
     from_name: str(body.from_name),
     from_email: str(body.from_email),
-    // Only overwritten when truthy and not the masked sentinel (see settings.ts).
-    smtp_password: str(body.smtp_password),
   });
-  return NextResponse.json({ settings: maskSettings(saved) });
+  return NextResponse.json({ settings: saved });
 }
