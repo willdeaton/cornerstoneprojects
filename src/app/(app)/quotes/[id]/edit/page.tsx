@@ -9,7 +9,9 @@ import {
   listQuoteFiles,
 } from '@/lib/data';
 import { PageHeader } from '@/components/ui';
-import { BackToList } from '@/components/ListMemory';
+import { Suspense } from 'react';
+import Link from 'next/link';
+import { OriginBackLink } from '@/components/ListMemory';
 import { QuoteBuilder } from '../../QuoteBuilder';
 
 export const dynamic = 'force-dynamic';
@@ -42,13 +44,20 @@ export default async function EditQuotePage({
   return (
     <div>
       <div className="mb-5">
-        <BackToList
-          listKey="quotes"
-          fallback="/quotes"
-          className="text-sm font-medium text-brand-gray hover:text-brand-ink"
+        {/* A quote opened from the job it became goes back to that job
+            (`?back=`); otherwise to the Quotes list, tab and all. */}
+        <Suspense
+          fallback={
+            <Link href="/quotes" className="text-sm font-medium text-brand-gray hover:text-brand-ink">
+              ← Back to Quotes
+            </Link>
+          }
         >
-          ← Back to Quotes
-        </BackToList>
+          <OriginBackLink
+            defaultKey="quotes"
+            className="text-sm font-medium text-brand-gray hover:text-brand-ink"
+          />
+        </Suspense>
       </div>
       <PageHeader title="Edit Quote" subtitle={quote.customer} />
       <QuoteBuilder

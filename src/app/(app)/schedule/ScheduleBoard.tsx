@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
+import { jobHref } from '@/lib/origins';
 import { shortDate } from '@/lib/format';
 import {
   addDays,
@@ -624,7 +625,7 @@ export function ScheduleBoard({
                             </button>
                             <div className="min-w-0">
                               <Link
-                                href={`/projects/${g.projectId}`}
+                                href={jobHref(g.projectId, { from: 'schedule' })}
                                 className="flex items-center gap-1.5 text-[15px] font-bold leading-tight text-brand-ink hover:text-brand-green-dark"
                               >
                                 {/* The job's own colour, repeated down every row

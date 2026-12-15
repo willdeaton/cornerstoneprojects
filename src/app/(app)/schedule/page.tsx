@@ -16,6 +16,7 @@ import {
 } from '@/lib/schedule-data';
 import { addDays, today, weekStart } from '@/lib/schedule-math';
 import { PageHeader } from '@/components/ui';
+import { ListMemory } from '@/components/ListMemory';
 import { ScheduleViews } from './ScheduleViews';
 import { MySchedule } from './MySchedule';
 import type { PublishedInfo } from './PublishBar';
@@ -147,6 +148,8 @@ export default async function SchedulePage() {
 
   return (
     <div>
+      {/* Remembers the way back for a job opened off the board or the crew week. */}
+      <ListMemory listKey="schedule" />
       <PageHeader
         title="Schedule"
         subtitle="Plan and save the work as a draft, then publish it to send every crew their own dates"

@@ -6,6 +6,7 @@ import { money } from '@/lib/format';
 import { billingSummary, type BillingStage } from '@/lib/billing';
 import { PageHeader, StatCard, EmptyState } from '@/components/ui';
 import { PrintButton } from '@/components/print';
+import { ListMemory } from '@/components/ListMemory';
 import { BillingDesk, type DeskRow } from './BillingDesk';
 
 export const dynamic = 'force-dynamic';
@@ -94,6 +95,8 @@ export default async function BillingPage({
   return (
     // The desk is columns-wide, not paragraphs-wide, so it prints landscape.
     <div className="print-landscape">
+      {/* Remembers this tab + scroll offset so a job's "← Back to Billing" lands here. */}
+      <ListMemory listKey="billing" />
       <PageHeader
         title="Billing"
         subtitle="Completed work, from ready-to-bill through to paid and closed — open a job to bill it"

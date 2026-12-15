@@ -21,6 +21,7 @@ import { BillingStageControls } from '@/components/billing/BillingStageControls'
 import { InvoiceSection } from '@/components/billing/InvoiceSection';
 import { PurchaseOrderCard } from '@/components/billing/PurchaseOrderCard';
 import { listJobInvoicesAction } from '@/app/actions/billing';
+import { jobHref } from '@/lib/origins';
 
 /**
  * The billing desk's list of jobs — a queue you can work *in*, not one that
@@ -686,7 +687,7 @@ function BillingDeskRow({
 
             <div className="mt-4 border-t border-surface-line pt-3">
               <Link
-                href={`/projects/${p.id}`}
+                href={jobHref(p.id, { from: 'billing' })}
                 className="text-xs font-semibold text-brand-green-dark hover:underline"
               >
                 Open the job for everything else →

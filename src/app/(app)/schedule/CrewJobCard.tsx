@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { jobHref } from '@/lib/origins';
 import { Modal } from '@/components/Modal';
 import { dateTime, money, shortDate } from '@/lib/format';
 import {
@@ -419,7 +420,7 @@ export function CrewJobCard({
             </p>
           )}
           <Link
-            href={`/projects/${task.project_id}`}
+            href={jobHref(task.project_id, { from: 'schedule' })}
             className="mt-1 inline-block text-xs font-medium text-brand-green-dark hover:underline"
           >
             Open the job →
