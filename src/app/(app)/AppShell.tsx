@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { logoutAction, logoutEverywhereAction } from '@/app/actions/auth';
 import { setViewAsAction } from '@/app/actions/view-as';
-import { SETTINGS_GROUPS, TIME_GROUP, itemActive, groupActive } from './nav-config';
+import { SETTINGS_GROUP, DATA_GROUP, TIME_GROUP, itemActive, type NavGroupDef } from './nav-config';
 import { useEnterTransition } from '@/components/useEnterTransition';
 
 import type { Role } from '@/lib/auth';
@@ -96,17 +96,19 @@ export function AppShell({
         }
       : { kind: 'link', href: '/time', label: 'Time Clock', icon: ClockIcon };
 
-  // "Settings" opens the two page groups (System Settings / Data) as a flyout.
-  const settingsEntry: GroupEntry = {
+  // "Settings" and "Data" each open their pages as a flyout.
+  const groupEntry = (g: NavGroupDef, icon: IconComp): GroupEntry => ({
     kind: 'group',
-    label: 'Settings',
-    icon: SettingsIcon,
-    items: SETTINGS_GROUPS.map((g) => ({
-      href: g.items[0].href,
-      label: g.label,
-      isActive: (p) => groupActive(g, p),
+    label: g.label,
+    icon,
+    items: g.items.map((it) => ({
+      href: it.href,
+      label: it.label,
+      isActive: (p) => itemActive(it, p),
     })),
-  };
+  });
+  const dataEntry = groupEntry(DATA_GROUP, DataIcon);
+  const settingsEntry = groupEntry(SETTINGS_GROUP, SettingsIcon);
 
   // Employees only get the time clock and their own schedule — no dashboard,
   // quotes, projects, timesheets or settings. The schedule is read-only for
@@ -122,7 +124,7 @@ export function AppShell({
           // Billing sits with the work it follows on from, not off in Settings.
           ...(canManageUsers ? [BILLING_NAV] : []),
           timeEntry,
-          ...(canManageUsers ? [settingsEntry] : []),
+          ...(canManageUsers ? [dataEntry, settingsEntry] : []),
         ];
 
   const NavLinks = ({ rail = false, mobile = false }: { rail?: boolean; mobile?: boolean }) => (
@@ -653,6 +655,15 @@ function ClockIcon() {
   return (
     <svg {...base()}>
       <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+function DataIcon() {
+  return (
+    <svg {...base()}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
     </svg>
   );
 }

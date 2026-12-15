@@ -121,8 +121,10 @@ markup rate) and `quote_line_items` carries three *kinds* of row:
 
 **Quote builder** (`QuoteBuilder.tsx`, the largest component in the app) edits
 all of this in one screen, pulls customers/contacts/units/categories/price-book
-items from the Settings catalogs, and offers to save new worksheet rows *back*
-into the price book on save. Money math lives in `src/lib/quote-math.ts` — markup
+items from the Data catalogs, and offers to save new worksheet rows *back*
+into the price book on save. A customer **and a contact** are required; the
+contact picker opens with an **Add new contact** row at the top so one can be
+created without leaving the quote. Money math lives in `src/lib/quote-math.ts` — markup
 is **per line**, rounded to cents so the printed total always equals the sum of
 the printed lines. There is no tax.
 
@@ -528,16 +530,16 @@ time from the same email. A settings-table run-lock keyed by the week's Monday
 means exactly one worker sends, even across restarts; the claim is released if
 nothing actually went out, so a failed Monday retries.
 
-### Settings `/settings` — admins & managers only
-Two flyout groups:
+### Settings & Data `/settings/…` — admins & managers only
+Two sidebar flyouts, each listing its pages (both are served by the `/settings`
+layout, which titles the page after whichever group it falls in):
 
-- **System Settings** — **Company** (name, address, phone, email, website, logos
+- **Settings** — **Company** (name, address, phone, email, website, logos
   and default quote terms, all shown on customer-facing PDFs), **Email** (sender
-  identity), **Users**.
+  identity), **Users**, **Backup**.
 - **Data** — **Customers** (+ named contacts, feeding the quote picker),
   **Subcontractors**, **Pricing** (the price book, plus units and categories),
-  **Non-Working Days** (holidays that drop out of every duration calculation),
-  **Backup**.
+  **Non-Working Days** (holidays that drop out of every duration calculation).
 
 **Users** holds more than access: role, active flag, hourly rate, **who they
 report to** (drives approval emails), personal/work email, per-user email

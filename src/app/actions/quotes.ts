@@ -84,6 +84,7 @@ export async function createQuoteDocAction(
 ) {
   const user = await requireUser();
   if (!input.customer?.trim()) return { error: 'Customer is required.' };
+  if (!input.customer_contact?.trim()) return { error: 'Contact is required.' };
   if (!input.quote_number?.trim()) return { error: 'Quote # is required.' };
   if (!input.project_name?.trim()) return { error: 'Project / Description is required.' };
   const doc = sanitizeDoc(input);
@@ -118,6 +119,7 @@ export async function updateQuoteDocAction(
 ) {
   const user = await requireUser();
   if (!input.customer?.trim()) return { error: 'Customer is required.' };
+  if (!input.customer_contact?.trim()) return { error: 'Contact is required.' };
   if (!input.project_name?.trim()) return { error: 'Project / Description is required.' };
   const doc = sanitizeDoc(input);
   const { saved } = await updateQuoteWithItems(id, doc, { changed_by: user.id });
