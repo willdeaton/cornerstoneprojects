@@ -610,10 +610,15 @@ are.
 only) and builds a multi-sheet workbook plus the quote PDFs, zipped in the
 browser. A monthly reminder nudges admins from the first Monday of each month,
 covering the month that just closed, downloadable straight from the reminder.
+The same backup also goes out by **email** when each month closes (see
+[Email](#email)): `lib/backup-zip.ts` builds the ZIP on the server from the
+workbook and naming rules both paths share (`lib/backup-workbook.ts`), minus
+the quote PDFs the browser alone can render. The page accepts `?from=&to=` so
+the email can link straight to the month it covers.
 
 ## Email
 
-Mostly event-driven and inline; the two subscription emails and the Monday
+Mostly event-driven and inline; the three subscription emails and the Monday
 approval send are scheduled. Transport is the **SendGrid v3 HTTP API**, not
 SMTP; the key comes from `SENDGRID_API_KEY` and is never stored in the database.
 Nothing sends unless both the key and a `from_email` are set. Every send is
@@ -628,8 +633,10 @@ email failure never blocks the action that triggered it.
 | Password reset | requested from the login screen |
 | Schedule | a manager sends it out for a date range (each assignee gets only their own work) |
 | Weekly approval | Monday morning, per manager, scheduled |
+| Monthly backup | the first morning of each month, with the closed month's backup ZIP attached (or linked, when too large) |
 
-Recipients for the two digests come from per-user subscription checkboxes;
+Recipients for the digests and the monthly backup come from per-user
+subscription checkboxes;
 addresses resolve `personal_email → work_email → login email`. Bodies live in
 `src/lib/email/templates.ts`.
 
@@ -653,6 +660,16 @@ summary line (jobs and total value) over the list of what was sold or finished.
   so completing a job twice before the digest is one line. A deleted job's row
   cascades away, and a completed job reopened before the send is dropped from the
   digest — completing it again queues it fresh for a later one.
+
+**The monthly backup, in detail.** `lib/backup-scheduler.ts` ticks every five
+minutes and, from `BACKUP_SEND_HOUR` (default 06:00, payroll timezone) on the
+1st — with a catch-up window through the 7th — claims a settings-table run-lock
+keyed by the month that just closed and sends it. Recipients and configuration
+are checked before the ZIP is built, so a month nobody subscribes to costs
+nothing and is settled rather than retried; only a failed send releases the
+lock. The ZIP is attached up to `BACKUP_EMAIL_MAX_MB` (default and ceiling
+20 MB, under the provider's 30 MB message cap once base64 is counted) and
+linked otherwise. The admin button under Settings → Email bypasses the lock.
 
 ## How it all interacts — the data spine
 

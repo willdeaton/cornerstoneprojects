@@ -456,6 +456,21 @@ sold-work / completed-jobs digests) is built in.
   Queueing is best-effort: it never blocks the underlying action, and a job
   deleted (or a completed job reopened) before the digest runs is dropped from
   it. Send a test message with `POST /api/test-email`.
+- **Monthly backup** is the third subscription email. When a month closes, the
+  backup covering it — the same `data.xlsx`, invoice PDFs and project files that
+  **Settings → Backup** downloads — goes out as a ZIP to everyone with the
+  *Monthly backup* box ticked on the Users page. It sends on the **first
+  morning of the new month** (from **06:00** in the payroll timezone; set
+  **`BACKUP_SEND_HOUR`** to move it), with a catch-up window through the 7th so
+  a server that was down on the 1st still sends the month. A settings-table
+  run-lock keyed by the month means it goes out once, whatever the server does.
+
+  The ZIP is attached when it fits the provider's message limit (up to 20 MB
+  raw; **`BACKUP_EMAIL_MAX_MB`** lowers that) and otherwise the email links to
+  **Settings → Backup** with that month preset. The quote PDFs are only in the
+  browser export, since they are rendered from the print layout in the browser;
+  every quote and line item is still in the workbook. Admins can send last
+  month's backup again at any time from **Settings → Email Settings**.
 
 Email body/HTML content is authored in `src/lib/email/templates.ts`.
 

@@ -11,6 +11,7 @@ import type { EmailConfig } from './transport';
 export const EMAIL_FLAGS = [
   'receives_new_project_emails',
   'receives_completion_emails',
+  'receives_monthly_backup_emails',
 ] as const;
 
 export type EmailFlag = (typeof EMAIL_FLAGS)[number];
@@ -95,3 +96,4 @@ export async function recipientsWithFlag(flag: EmailFlag): Promise<Recipient[]> 
 /* thin per-type wrappers */
 export const newProjectRecipients = () => recipientsWithFlag('receives_new_project_emails');
 export const completionRecipients = () => recipientsWithFlag('receives_completion_emails');
+export const monthlyBackupRecipients = () => recipientsWithFlag('receives_monthly_backup_emails');

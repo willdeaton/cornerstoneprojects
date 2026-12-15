@@ -383,6 +383,9 @@ Your City, ST 00000',
     --   receives_completion_emails  -> the day's completed jobs
     ALTER TABLE users ADD COLUMN IF NOT EXISTS receives_new_project_emails BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS receives_completion_emails  BOOLEAN NOT NULL DEFAULT false;
+    -- The month-end data backup (see lib/backup-scheduler.ts): once a month,
+    -- the month that just closed goes out as a ZIP to everyone carrying this.
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS receives_monthly_backup_emails BOOLEAN NOT NULL DEFAULT false;
 
     -- Migrate installs created before the email types were reworked: carry the
     -- old "completion report" subscribers onto the new-project flag, then drop

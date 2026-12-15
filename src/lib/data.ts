@@ -3024,6 +3024,7 @@ export interface UserRow {
   // Per-user email subscription flags (one boolean column per email type).
   receives_new_project_emails: boolean;
   receives_completion_emails: boolean;
+  receives_monthly_backup_emails: boolean;
   // Reporting hierarchy: the user's manager (NULL = reports to no one).
   manager_id: number | null;
   manager_name: string | null;
@@ -3038,6 +3039,7 @@ export interface UserRow {
 export const USER_EMAIL_FLAGS = [
   'receives_new_project_emails',
   'receives_completion_emails',
+  'receives_monthly_backup_emails',
 ] as const;
 export type UserEmailFlag = (typeof USER_EMAIL_FLAGS)[number];
 
@@ -3047,6 +3049,7 @@ const USER_SELECT =
   `u.id, u.name, u.email, u.role, u.active, u.created_at,
    u.personal_email, u.work_email,
    u.receives_new_project_emails, u.receives_completion_emails,
+   u.receives_monthly_backup_emails,
    u.hourly_rate, u.schedulable,
    u.manager_id, m.name AS manager_name`;
 
@@ -3087,6 +3090,7 @@ export interface UserEmailFields {
   work_email?: string | null;
   receives_new_project_emails?: boolean;
   receives_completion_emails?: boolean;
+  receives_monthly_backup_emails?: boolean;
 }
 
 export async function createUserRow(u: {
@@ -3100,8 +3104,9 @@ export async function createUserRow(u: {
   const row = await one<{ id: number }>(
     `INSERT INTO users
        (name, email, password_hash, role, personal_email, work_email,
-        receives_new_project_emails, receives_completion_emails, manager_id, hourly_rate)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        receives_new_project_emails, receives_completion_emails,
+        receives_monthly_backup_emails, manager_id, hourly_rate)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
     [
       u.name,
       u.email.trim().toLowerCase(),
@@ -3111,6 +3116,7 @@ export async function createUserRow(u: {
       u.work_email?.trim() || null,
       u.receives_new_project_emails ?? false,
       u.receives_completion_emails ?? false,
+      u.receives_monthly_backup_emails ?? false,
       u.manager_id ?? null,
       u.hourly_rate ?? null,
     ]
@@ -3143,13 +3149,15 @@ export async function updateUserEmailFields(id: number, fields: Required<UserEma
         SET personal_email = $1,
             work_email     = $2,
             receives_new_project_emails = $3,
-            receives_completion_emails  = $4
-      WHERE id = $5`,
+            receives_completion_emails  = $4,
+            receives_monthly_backup_emails = $5
+      WHERE id = $6`,
     [
       fields.personal_email?.trim() || null,
       fields.work_email?.trim() || null,
       fields.receives_new_project_emails,
       fields.receives_completion_emails,
+      fields.receives_monthly_backup_emails,
       id,
     ]
   );
