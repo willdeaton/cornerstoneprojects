@@ -17,6 +17,7 @@ import type {
   QuoteLineItem,
   QuoteWithItems,
   QuoteFile,
+  QuoteVersion,
   CustomerWithContacts,
   CustomerContact,
   PricingItem,
@@ -32,6 +33,7 @@ import {
 } from '@/app/actions/quotes';
 import type { QuoteSyncState } from '@/lib/quote-sync';
 import { QuoteRevisionDialog } from '@/components/quotes/QuoteRevisionDialog';
+import { QuoteHistory } from '@/components/quotes/QuoteHistory';
 import { ABBREVIATION_LENGTH, normalizeAbbreviation, quoteNumberBase } from '@/lib/quote-number';
 import { quickAddPricingItemAction, quickAddCustomerAction, quickAddContactAction } from '@/app/actions/catalog';
 import { clearQuoteDraft, quoteDraftKey } from '@/lib/quote-draft';
@@ -318,7 +320,9 @@ export function QuoteBuilder({
   defaultTerms = '',
   currentUserName = '',
   quoteFiles = [],
+  versions = [],
   initialSaved = false,
+  initialHistoryOpen = false,
 }: {
   quote?: QuoteWithItems;
   customers?: CustomerWithContacts[];
@@ -329,8 +333,12 @@ export function QuoteBuilder({
   /** Name of the signed-in user — pre-fills Prepared By on new quotes. */
   currentUserName?: string;
   quoteFiles?: QuoteFile[];
+  /** The quote's saved versions, newest first, for the Change History card. */
+  versions?: QuoteVersion[];
   /** Start in the just-saved state — set when arriving from a new-quote save. */
   initialSaved?: boolean;
+  /** Open the Change History card on arrival — set from the Version History link. */
+  initialHistoryOpen?: boolean;
 }) {
   const router = useRouter();
   // Closing the builder returns to the quotes list the user came from — same
@@ -368,6 +376,7 @@ export function QuoteBuilder({
   const [lineItemsOpen, setLineItemsOpen] = useState(true);
   const [termsOpen, setTermsOpen] = useState(false);
   const [internalOpen, setInternalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(initialHistoryOpen);
 
   // Price book, unit list, and category list are held in state so quick-adds
   // (a new price-book entry, unit, or category) show up immediately without a
@@ -1121,6 +1130,7 @@ export function QuoteBuilder({
         setSaving(false);
         setSavedSnapshot(snapshot);
         setHasSavedInPlace(true);
+        router.refresh();
         // A dropped line still gets said, under the dialog rather than
         // instead of it: both are true, and the one about the job is the
         // one that can't wait.
@@ -1158,6 +1168,9 @@ export function QuoteBuilder({
         // longer reads as having unsaved edits, and flip Cancel → Close.
         setSavedSnapshot(snapshot);
         setHasSavedInPlace(true);
+        // The save may have written a new version; re-read the page's server
+        // data so the Change History card shows it. Form state is untouched.
+        router.refresh();
       }
     } catch (err) {
       // NEXT_REDIRECT is thrown on success — let it bubble to navigate.
@@ -1872,6 +1885,44 @@ export function QuoteBuilder({
             </div>
           </div>
         </Modal>
+      )}
+
+      {/* Change history — every saved version of this quote, each openable as
+          the document it was. Only an existing quote has one. */}
+      {quote && (
+        <div className="card p-5" id="history">
+          <button
+            type="button"
+            className="flex items-center gap-2 text-left"
+            onClick={() => setHistoryOpen((o) => !o)}
+            aria-expanded={historyOpen}
+          >
+            <span className="text-brand-gray transition-transform">{historyOpen ? '▾' : '▸'}</span>
+            <h2 className="brand-heading text-sm text-brand-ink">Change History</h2>
+          </button>
+          {historyOpen ? (
+            <>
+              <p className="mb-3 mt-1 text-xs text-brand-gray">
+                Every save that changed this quote, newest first. Open a version to see the quote
+                exactly as it was then, or download it as a PDF.
+              </p>
+              <QuoteHistory quoteId={quote.id} versions={versions} />
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-brand-gray">
+              Collapsed
+              {versions.length > 0 && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-brand-ink">
+                    {versions.length} version{versions.length === 1 ? '' : 's'}
+                  </span>
+                  {versions[0]?.summary ? ` · latest: ${versions[0].summary}` : ''}
+                </>
+              )}
+            </p>
+          )}
+        </div>
       )}
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

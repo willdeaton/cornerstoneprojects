@@ -123,14 +123,37 @@ the printed lines. There is no tax.
 from Settings). Quote files can be attached for internal reference only, and are
 never printed.
 
-**The hand-off**: marking a quote **Sold** calls `convertQuoteToProject()` — one
+**Change history** (`quote_versions`, `src/lib/quote-history.ts`). The quotes
+row only ever holds the latest state, so every save that changes something
+writes one version row: a JSONB snapshot of the header and line items (built by
+Postgres from the rows — `QUOTE_SNAPSHOT_SQL` in `db.ts` — so the app's
+snapshots and the migration's backfilled baseline are the same shape), plus a
+one-line `summary` and a field-by-field `changes` list computed at write time
+by `diffQuoteVersions`. The diff leads with the total, then the three line
+groups (customer-facing, worksheet, option lines) as a multiset so a reorder
+never reads as every line changing, then the header fields. A save that
+changes nothing writes nothing. Version 1 is the quote as created, or — for
+quotes older than the table — as it stood when tracking began (backfilled by
+the migration, and lazily on first edit for quotes seeded afterwards). The
+builder's **Change History** card lists versions newest first;
+`/quotes/[id]/versions/[version]` renders a snapshot through the same
+`QuoteDocument` the print page uses, with prev/next and a PDF download.
+
+**The hand-off**: marking a quote **Sold** first asks the PO question
+(`MarkSoldDialog`, fields shared with the job's PO card via
+`PurchaseOrderFields`, parsed by `src/lib/purchase-order.ts`): **received**
+with the number, **awaiting** one on its way, or **none** with a billing
+contact — picked from the customer's contacts, added inline, or typed when the
+customer isn't on the books. Then `convertQuoteToProject(id, po)` runs — one
 transaction that inserts a `projects` row (carrying quote number, customer,
-name, category, bid value, and a site address taken from the quote's project
-location or the customer's address), flips the quote to `sold`, and commits. It
-also queues the job for that day's sold-work digest. This is the *only* bridge
+name, category, bid value, a site address taken from the quote's project
+location or the customer's address, and the PO answer: `po_status`, the PO
+fields, `billing_contact_*`), flips the quote to `sold`, and commits. It also
+queues the job for that day's sold-work digest. This is the *only* bridge
 between the two halves of the app. Conversion is guarded on the quote still
 being undecided (open or awaiting response), so a quote reopened and sold a
-second time can't leave two jobs behind it.
+second time can't leave two jobs behind it. The bulk Mark Sold asks the same
+question once per quote before converting any of them.
 
 **Quote stages**: `open` (being worked up) → `awaiting_response` (sent to the
 customer, waiting on their answer) → `sold` or `lost`. Open and awaiting
@@ -290,7 +313,12 @@ value, one billed **over** it (worth checking for a change order), and money
 raised on an invoice that was never actually sent. And two PO flags, which are
 about paperwork rather than money: a finished job with **no customer PO on
 file** — not waiting on somebody to raise the invoice, waiting on the document
-that lets it go out — and a job invoiced past what its PO authorizes.
+that lets it go out — and a job invoiced past what its PO authorizes. The
+first flag reads **Awaiting customer PO** when the sale said one is coming,
+and is not raised at all on a job sold as **No PO**: that job bills to the
+contact recorded on it (`billing_contact_*`), and `awaitingPurchaseOrder()`
+knows the difference. `po_status` is NULL on jobs sold before the question
+existed, and those read exactly as before.
 
 **Left to bill** — contract value less what has actually gone out — is shown per
 job and totalled desk-wide. It is wider than the short-billed variance on

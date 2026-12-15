@@ -24,6 +24,23 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     PDF) live under the quote's Internal Notes & Documents card. Drag them onto
     the drop zone, several at a time, or click to browse — the same uploader a
     project's Files tab uses.
+  - **Change history** — every save that changes a quote is kept as a numbered
+    version: when, who, and a one-line summary of what moved (the total first,
+    then lines added, changed or removed, then the header fields), with the
+    field-by-field detail a click away. Open any version and the quote renders
+    exactly as it was saved then — the same customer document, downloadable as
+    a PDF — so "what did we send them in March?" has an answer. A save that
+    changes nothing writes nothing. Quotes older than the history get a
+    baseline version of how they stood when tracking began.
+  - **Marking a quote sold asks about the PO** — before the job exists, a
+    dialog asks whether a purchase order came with the award. **PO received**
+    takes the number (and optionally the amount it authorizes and the date);
+    **Awaiting PO** flags the job on the billing desk until the number is
+    recorded; **No PO** is for a customer who doesn't issue them, and asks
+    who to bill — a contact picked from the customer's list, added to it on
+    the spot, or typed in when the customer isn't on the books. The answer is
+    written with the job in the same transaction. Marking several sold at once
+    asks the question for each in turn, and cancelling part-way sells none.
 - **Active Projects** — sold work with status (Not Started / In Progress /
   Completed), progress, value, hours logged, and due dates.
 - **Project detail** — editable status & progress, **job notes**, and a
@@ -54,7 +71,11 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     raises an invoice, and a job invoiced past what its PO authorizes says so.
     A job billed across two POs still overrides it per invoice — the invoice's
     own PO is the truth for that invoice, and the job's is the default it starts
-    from.
+    from. The card also carries the answer given at the sale: a PO on its way
+    reads **Awaiting PO** (and the desk says so, instead of just "none on
+    file"), and a customer who doesn't issue them reads **No PO** with the
+    contact the invoice goes to — not flagged as waiting on paperwork, because
+    it isn't. Either can be changed from the card, with the same choices.
   - **One row per invoice**, carrying everything the desk has to answer for:
     the invoice number, the customer's **PO number**, the **amount billed**,
     the **date it was sent**, whether it has been paid, and the **invoice PDF**

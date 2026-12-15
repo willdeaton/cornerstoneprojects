@@ -7,6 +7,7 @@ import {
   listUnits,
   listCategories,
   listQuoteFiles,
+  listQuoteVersions,
 } from '@/lib/data';
 import { PageHeader } from '@/components/ui';
 import { BackToList } from '@/components/ListMemory';
@@ -19,24 +20,26 @@ export default async function EditQuotePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string }>;
+  searchParams: Promise<{ saved?: string; history?: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (user.role === 'employee') redirect('/time');
 
   const { id } = await params;
-  const { saved } = await searchParams;
+  const { saved, history } = await searchParams;
   const numId = Number(id);
   if (!Number.isFinite(numId)) notFound();
-  const [quote, customers, pricingItems, units, categories, quoteFiles] = await Promise.all([
-    getQuoteWithItems(numId),
-    listCustomersWithContacts(),
-    listPricingItems(),
-    listUnits(),
-    listCategories(),
-    listQuoteFiles(numId),
-  ]);
+  const [quote, customers, pricingItems, units, categories, quoteFiles, versions] =
+    await Promise.all([
+      getQuoteWithItems(numId),
+      listCustomersWithContacts(),
+      listPricingItems(),
+      listUnits(),
+      listCategories(),
+      listQuoteFiles(numId),
+      listQuoteVersions(numId),
+    ]);
   if (!quote) notFound();
 
   return (
@@ -58,7 +61,9 @@ export default async function EditQuotePage({
         units={units}
         categories={categories}
         quoteFiles={quoteFiles}
+        versions={versions}
         initialSaved={saved === '1'}
+        initialHistoryOpen={history === '1'}
       />
     </div>
   );
