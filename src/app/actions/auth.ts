@@ -1,7 +1,7 @@
 'use server';
 
 import { redirect } from 'next/navigation';
-import { authenticate, createSession, destroySession } from '@/lib/auth';
+import { authenticate, createSession, destroySession, touchSession } from '@/lib/auth';
 import { requestPasswordReset, resetPasswordWithToken } from '@/lib/password-reset';
 import { sendPasswordResetEmail } from '@/lib/email/send';
 import { appOrigin } from '@/lib/app-origin';
@@ -28,6 +28,27 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
 export async function logoutAction(): Promise<void> {
   await destroySession();
   redirect('/login');
+}
+
+/**
+ * End the session without going anywhere: the browser's idle tracker (see
+ * components/IdleTimeout.tsx) calls this and then loads the login screen
+ * itself, with a note saying why when the sign-out was the timer's doing. A
+ * full page load there, rather than a redirect from here, is deliberate: it
+ * drops every timer and bit of client state the signed-in page was holding.
+ */
+export async function endSessionAction(): Promise<void> {
+  await destroySession();
+}
+
+/**
+ * The browser's idle tracker reporting that the person is still here. Keeps
+ * the server's idle check (lib/auth.ts getCurrentUser) in step with what the
+ * browser can see. Nothing to return: a missing or dead session is simply not
+ * touched, and the next page load sends them to the login screen.
+ */
+export async function touchSessionAction(): Promise<void> {
+  await touchSession();
 }
 
 /* ------------------------------------------------------- Password reset */

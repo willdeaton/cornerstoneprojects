@@ -3,11 +3,20 @@ import { cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getDb } from './db';
+import { IDLE_TIMEOUT_MS, SERVER_IDLE_GRACE_MS } from './session-policy';
 
 export const SESSION_COOKIE = 'cs_session';
 /** Cookie holding the role an admin has chosen to preview the app as. */
 export const VIEW_AS_COOKIE = 'cs_view_as';
 const SESSION_DAYS = 30;
+/**
+ * How long a session may go without reported activity before the server
+ * refuses it. The browser signs an idle user out at IDLE_TIMEOUT_MS on its
+ * own; this is the backstop for a browser that was closed, lost power, or had
+ * its scripts stopped, so an idle session cannot outlive the policy just
+ * because nothing ran the sign-out.
+ */
+const IDLE_LIMIT_SECONDS = Math.round((IDLE_TIMEOUT_MS + SERVER_IDLE_GRACE_MS) / 1000);
 
 export type Role = 'admin' | 'manager' | 'employee';
 
@@ -52,11 +61,18 @@ export async function createSession(userId: number): Promise<void> {
   const db = await getDb();
   const token = randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5);
-  await db.query('INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3)', [
-    token,
-    userId,
-    expires.toISOString(),
-  ]);
+  await db.query(
+    'INSERT INTO sessions (token, user_id, expires_at, last_active_at) VALUES ($1, $2, $3, now())',
+    [token, userId, expires.toISOString()]
+  );
+  // A sign-in is as good a moment as any to sweep out sessions that have
+  // expired or gone idle: nothing can use them, and the table stays small.
+  await db.query(
+    `DELETE FROM sessions
+      WHERE expires_at <= now()
+         OR last_active_at <= now() - ($1::int * interval '1 second')`,
+    [IDLE_LIMIT_SECONDS]
+  );
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -65,6 +81,20 @@ export async function createSession(userId: number): Promise<void> {
     path: '/',
     expires,
   });
+}
+
+/**
+ * Record that the signed-in person is active, so the idle check in
+ * getCurrentUser keeps the session alive. Called by the browser's idle tracker
+ * (not by every request) so that background refreshes nobody asked for, such
+ * as the live schedule re-reading itself, do not count as somebody being here.
+ */
+export async function touchSession(): Promise<void> {
+  const jar = await cookies();
+  const token = jar.get(SESSION_COOKIE)?.value;
+  if (!token) return;
+  const db = await getDb();
+  await db.query('UPDATE sessions SET last_active_at = now() WHERE token = $1', [token]);
 }
 
 export async function destroySession(): Promise<void> {
@@ -83,11 +113,16 @@ export async function getCurrentUser(): Promise<User | null> {
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const db = await getDb();
+  // A session has to be both unexpired and recently used: an idle one is as
+  // dead as an expired one, however much of its 30 days remain.
   const { rows } = await db.query(
     `SELECT u.id, u.name, u.email, u.role, u.active, u.created_at
      FROM sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.token = $1 AND s.expires_at > now() AND u.active = 1`,
-    [token]
+     WHERE s.token = $1
+       AND s.expires_at > now()
+       AND s.last_active_at > now() - ($2::int * interval '1 second')
+       AND u.active = 1`,
+    [token, IDLE_LIMIT_SECONDS]
   );
   const user = (rows[0] as User) ?? null;
   if (!user) return null;
