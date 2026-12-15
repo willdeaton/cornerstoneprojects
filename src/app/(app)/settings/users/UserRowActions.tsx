@@ -351,6 +351,7 @@ export function UserRowActions({
               work_email: user.work_email,
               receives_new_project_emails: user.receives_new_project_emails,
               receives_completion_emails: user.receives_completion_emails,
+              receives_monthly_backup_emails: user.receives_monthly_backup_emails,
             }}
           />
           <div className="flex justify-end gap-2 pt-1">
