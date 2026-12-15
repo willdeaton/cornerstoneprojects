@@ -318,7 +318,12 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
 - **Time Clock** — crew clock in/out of jobs, a live timer, weekly hours, "my
   recent time," and a live "on the clock now" panel.
 - **Users & Auth** — email/password login, sign out, and user management
-  (add users, set roles, reset passwords, deactivate). Roles: **admin**,
+  (add users, set roles, reset passwords, deactivate). A session left alone
+  for **20 minutes** is signed out automatically; a dialog asks "Are you still
+  there?" for the last minute, and one click keeps you in. Working in any tab
+  of the app counts, and the server ends an idle session on its own, so a
+  browser that was simply closed is covered too. (The `/tv` wall board keeps
+  its own session alive while it is on screen.) Roles: **admin**,
   **manager**, **employee** — an employee gets the time clock and their own
   schedule, nothing else. User management lives under **Settings → Users**.
   Being scheduled is its own switch there — **Remove from scheduling** keeps

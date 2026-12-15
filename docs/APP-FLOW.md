@@ -78,6 +78,17 @@ when the real role is `admin`, and only for `manager`/`employee`.
 Auth itself is a plain httpOnly session cookie (`cs_session`) → `sessions` row →
 user, 30-day expiry, bcrypt password hashes.
 
+**Idle sign-out** — 20 minutes without input signs the person out, with a
+"still there?" dialog for the last minute (`src/components/IdleTimeout.tsx`,
+numbers in `src/lib/session-policy.ts`). The last moment of activity is kept in
+localStorage so every tab of the app shares it. The browser reports activity to
+the server (`touchSessionAction` → `sessions.last_active_at`) at most once a
+minute, and `getCurrentUser()` refuses a session idle past the limit plus a
+two-minute grace — so a closed laptop or a stopped tab cannot keep a session
+alive. Background re-reads (the live schedule) deliberately don't count as
+activity. The `/tv` board, which nobody touches, keeps itself alive while it is
+on a visible screen (`KeepSessionAlive`).
+
 ## The sections, and what's in each
 
 ### Dashboard `/dashboard`

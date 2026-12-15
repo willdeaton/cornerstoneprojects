@@ -101,6 +101,10 @@ async function migrate(pool: Pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       expires_at TIMESTAMPTZ NOT NULL
     );
+    -- When the person behind the session last did something, as reported by
+    -- the browser. A session idle past the policy in lib/session-policy.ts is
+    -- refused even though expires_at is still ahead (see getCurrentUser).
+    ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
     CREATE TABLE IF NOT EXISTS quotes (
       id            SERIAL PRIMARY KEY,
