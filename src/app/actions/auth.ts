@@ -81,26 +81,6 @@ export async function logoutEverywhereAction(): Promise<void> {
 }
 
 /**
- * End the session without going anywhere: the browser's idle tracker (see
- * components/IdleTimeout.tsx) calls this and then loads the login screen
- * itself, with a note saying why when the sign-out was the timer's doing. A
- * full page load there, rather than a redirect from here, is deliberate: it
- * drops every timer and bit of client state the signed-in page was holding.
- */
-export async function endSessionAction(reason: 'idle' | 'chosen' = 'chosen'): Promise<void> {
-  const me = await getCurrentUser();
-  await destroySession();
-  if (me) {
-    void recordAudit({
-      kind: reason === 'idle' ? 'logout_idle' : 'logout',
-      actorId: me.id,
-      email: me.email,
-      ip: await clientIp(),
-    });
-  }
-}
-
-/**
  * The browser's idle tracker reporting that the person is still here. Keeps
  * the server's idle check (lib/auth.ts getCurrentUser) in step with what the
  * browser can see. Nothing to return: a missing or dead session is simply not

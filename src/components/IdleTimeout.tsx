@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { endSessionAction, touchSessionAction } from '@/app/actions/auth';
+import { touchSessionAction } from '@/app/actions/auth';
 import {
   ACTIVITY_REPORT_INTERVAL_MS,
   IDLE_TIMEOUT_MS,
@@ -46,6 +46,21 @@ const ACTIVITY_EVENTS: (keyof WindowEventMap)[] = [
   'scroll',
 ];
 
+/**
+ * End the session on the server. A fetch to a plain route, not a server
+ * action: an action's response re-renders the page it was called from, and
+ * a page whose session has just ended answers with a redirect of its own,
+ * which would race the navigation the caller is about to make.
+ */
+function endSession(reason: 'idle' | 'chosen'): Promise<unknown> {
+  return fetch('/api/session/end', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+    keepalive: true,
+  });
+}
+
 function readStamp(key: string): number {
   const v = Number(localStorage.getItem(key));
   return Number.isFinite(v) && v > 0 ? v : 0;
@@ -65,7 +80,7 @@ export function IdleTimeout() {
       const go = () => window.location.replace(why === 'timeout' ? '/login?timeout=1' : '/login');
       // Whether or not the server could be reached, the browser leaves: the
       // server refuses an idle session on its own, so nothing is lost either way.
-      endSessionAction(why === 'timeout' ? 'idle' : 'chosen').then(go, go);
+      endSession(why === 'timeout' ? 'idle' : 'chosen').then(go, go);
     };
 
     const report = () => {
@@ -120,7 +135,13 @@ export function IdleTimeout() {
       if (e.key === SIGNED_OUT_KEY && e.newValue) {
         if (leavingRef.current) return;
         leavingRef.current = true;
-        window.location.replace('/login?timeout=1');
+        // The tab that signed out is still waiting on the server when this
+        // fires. Going straight to the login screen would find the session
+        // alive, be bounced back into the app, and end up signed out on a
+        // page with no explanation. So end the session from here as well,
+        // which is a no-op once the other tab's request has landed.
+        const go = () => window.location.replace('/login?timeout=1');
+        endSession('idle').then(go, go);
       }
     };
 
@@ -170,7 +191,7 @@ export function IdleTimeout() {
     leavingRef.current = true;
     localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));
     const go = () => window.location.replace('/login');
-    endSessionAction('chosen').then(go, go);
+    endSession('chosen').then(go, go);
   };
 
   return <IdleWarningDialog secondsLeft={secondsLeft} onStay={stay} onSignOut={signOutNow} />;
