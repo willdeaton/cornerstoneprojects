@@ -12,10 +12,23 @@ import {
   getQuote,
   getQuoteWithItems,
   getCustomerByName,
+  getContact,
+  listCustomersWithContacts,
   nextAvailableQuoteNumber,
   quoteNumberExists,
 } from '@/lib/data';
-import { quoteUndecided, type QuoteDocInput } from '@/lib/types';
+import {
+  quoteUndecided,
+  type CustomerWithContacts,
+  type PurchaseOrderDetails,
+  type Quote,
+  type QuoteDocInput,
+} from '@/lib/types';
+import {
+  parsePurchaseOrderForm,
+  withBillingContact,
+  type PurchaseOrderForm,
+} from '@/lib/purchase-order';
 import { quoteNumberBase } from '@/lib/quote-number';
 import { addDays, today } from '@/lib/schedule-math';
 import { safeListHref } from '@/lib/list-state';
@@ -69,12 +82,12 @@ export async function createQuoteDocAction(
   after: 'pdf' | 'list' | 'stay' = 'pdf',
   returnTo?: string
 ) {
-  await requireUser();
+  const user = await requireUser();
   if (!input.customer?.trim()) return { error: 'Customer is required.' };
   if (!input.quote_number?.trim()) return { error: 'Quote # is required.' };
   if (!input.project_name?.trim()) return { error: 'Project / Description is required.' };
   const doc = sanitizeDoc(input);
-  const { id, saved } = await createQuoteWithItems(doc);
+  const { id, saved } = await createQuoteWithItems(doc, { changed_by: user.id });
   revalidatePath('/quotes');
   revalidatePath('/dashboard');
   if (after === 'stay') return { ok: true, id, saved, sent: doc.items.length };
@@ -103,14 +116,17 @@ export async function updateQuoteDocAction(
   after: 'pdf' | 'list' | 'stay' = 'pdf',
   returnTo?: string
 ) {
-  await requireUser();
+  const user = await requireUser();
   if (!input.customer?.trim()) return { error: 'Customer is required.' };
   if (!input.project_name?.trim()) return { error: 'Project / Description is required.' };
   const doc = sanitizeDoc(input);
-  const { saved } = await updateQuoteWithItems(id, doc);
+  const { saved } = await updateQuoteWithItems(id, doc, { changed_by: user.id });
   revalidatePath('/quotes');
   revalidatePath('/dashboard');
   revalidatePath(`/quotes/${id}/print`);
+  // The edit page carries the quote's change history, and this save may have
+  // just added a version to it.
+  revalidatePath(`/quotes/${id}/edit`);
 
   const next = after === 'pdf' ? `/quotes/${id}/print` : safeListHref(returnTo, '/quotes');
   // Null on a quote that was never sold, or whose job already agrees with it.
@@ -141,7 +157,7 @@ export async function updateQuoteDocAction(
  * Supporting files are not copied — they belong to the original quote.
  */
 export async function duplicateQuoteAction(id: number) {
-  await requireUser();
+  const user = await requireUser();
   const source = await getQuoteWithItems(id);
   if (!source) return { error: 'That quote no longer exists.' };
 
@@ -182,7 +198,7 @@ export async function duplicateQuoteAction(id: number) {
       option_group: it.option_group,
     })),
   });
-  const { id: newId } = await createQuoteWithItems(doc);
+  const { id: newId } = await createQuoteWithItems(doc, { changed_by: user.id });
   revalidatePath('/quotes');
   revalidatePath('/dashboard');
   return { ok: true as const, id: newId, quote_number };
@@ -298,8 +314,67 @@ export async function deleteQuoteAction(id: number) {
   revalidatePath('/dashboard');
 }
 
+/* ------------------------------------------------------- Marking a quote sold */
+
+/**
+ * What the sale dialog needs to ask the PO question: the quote it is about,
+ * and the customer's contacts to pick a billing contact from. `customer` is
+ * null when the quote names a customer that was never saved to the list — the
+ * dialog then takes the contact typed in instead.
+ */
+export interface SoldDialogContext {
+  quote: Pick<Quote, 'id' | 'quote_number' | 'customer' | 'project_name' | 'bid_value' | 'status'>;
+  customer: CustomerWithContacts | null;
+}
+
+export async function soldDialogContextAction(id: number): Promise<SoldDialogContext | null> {
+  await requireUser();
+  const quote = await getQuote(id);
+  if (!quote) return null;
+  const norm = (v: string) => v.trim().toLowerCase();
+  const customers = await listCustomersWithContacts();
+  const customer = customers.find((c) => norm(c.name) === norm(quote.customer)) ?? null;
+  return {
+    quote: {
+      id: quote.id,
+      quote_number: quote.quote_number,
+      customer: quote.customer,
+      project_name: quote.project_name,
+      bid_value: quote.bid_value,
+      status: quote.status,
+    },
+    customer,
+  };
+}
+
+/**
+ * The PO answer as the dialog sends it, checked and filled in: a contact
+ * picked from the list is copied from its record rather than from whatever
+ * name travelled with the id. Returns the error to show, or the details to
+ * write with the job.
+ */
+async function resolvePurchaseOrder(
+  input: PurchaseOrderForm
+): Promise<{ details: PurchaseOrderDetails } | { error: string }> {
+  const parsed = parsePurchaseOrderForm(input);
+  if (!parsed.ok) return { error: parsed.error };
+  let details = parsed.details;
+  if (details.po_status === 'none' && details.billing_contact_id != null) {
+    const contact = await getContact(details.billing_contact_id);
+    if (!contact) return { error: 'That contact no longer exists — pick another.' };
+    details = withBillingContact(details, contact);
+  }
+  return { details };
+}
+
 /**
  * Convert a quote into a sold project and jump to it.
+ *
+ * `po` is the answer to the PO question the sale dialog asks — received (with
+ * the number), on its way, or not needed with a contact to bill instead — and
+ * it is written with the job in one transaction. It is required: a job that
+ * leaves here without an answer is the job the billing desk later finds with
+ * nothing on file.
  *
  * Guarded on the quote still being undecided (open or awaiting response), the
  * same way the bulk action is. The menu only offers this on such a quote, but a
@@ -307,14 +382,16 @@ export async function deleteQuoteAction(id: number) {
  * two jobs, two schedules and two billing records behind one quote, with
  * nothing downstream able to say which of them the quote is the source of.
  */
-export async function convertQuoteAction(id: number) {
+export async function convertQuoteAction(id: number, po: PurchaseOrderForm) {
   await requireUser();
   const quote = await getQuote(id);
   if (!quote) return { error: 'That quote no longer exists.' };
   if (!quoteUndecided(quote.status)) {
     return { error: 'That quote has already been marked sold or lost. Reopen it first.' };
   }
-  const projectId = await convertQuoteToProject(id);
+  const resolved = await resolvePurchaseOrder(po);
+  if ('error' in resolved) return { error: resolved.error };
+  const projectId = await convertQuoteToProject(id, resolved.details);
   // Queue it for the daily sold-work digest; must not block the conversion.
   if (projectId) await queueNewProjectDigest(projectId);
   revalidatePath('/quotes');
@@ -367,23 +444,33 @@ export async function bulkMarkQuotesAwaitingResponseAction(ids: number[]) {
 }
 
 /**
- * Mark several undecided quotes as sold, converting each into a project. Quotes
- * already sold or lost are skipped so we never create a duplicate project.
+ * Mark several undecided quotes as sold, converting each into a project. Each
+ * entry carries its own PO answer — the table asks the question one quote at a
+ * time before calling this. Quotes already sold or lost are skipped so we
+ * never create a duplicate project; an entry whose PO answer doesn't hold up
+ * is skipped too and named in `errors`, rather than sold with nothing on file.
  */
-export async function bulkMarkQuotesSoldAction(ids: number[]) {
+export async function bulkMarkQuotesSoldAction(
+  entries: { id: number; po: PurchaseOrderForm }[]
+): Promise<{ count: number; errors: string[] }> {
   await requireUser();
   let count = 0;
-  for (const id of ids) {
+  const errors: string[] = [];
+  for (const { id, po } of entries) {
     const quote = await getQuote(id);
-    if (quote && quoteUndecided(quote.status)) {
-      const projectId = await convertQuoteToProject(id);
-      // One digest line per converted quote — they all land in one email.
-      if (projectId) await queueNewProjectDigest(projectId);
-      count++;
+    if (!quote || !quoteUndecided(quote.status)) continue;
+    const resolved = await resolvePurchaseOrder(po);
+    if ('error' in resolved) {
+      errors.push(`${quote.quote_number ?? quote.customer}: ${resolved.error}`);
+      continue;
     }
+    const projectId = await convertQuoteToProject(id, resolved.details);
+    // One digest line per converted quote — they all land in one email.
+    if (projectId) await queueNewProjectDigest(projectId);
+    count++;
   }
   revalidatePath('/quotes');
   revalidatePath('/projects');
   revalidatePath('/dashboard');
-  return { count };
+  return { count, errors };
 }

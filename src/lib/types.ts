@@ -16,6 +16,32 @@ export function quoteUndecided(status: QuoteStatus): boolean {
 
 export type ProjectStatus = 'not_started' | 'in_progress' | 'completed';
 
+/** @see Project.po_status */
+export type PurchaseOrderStatus = 'received' | 'awaiting' | 'none';
+
+export const PO_STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
+  received: 'PO received',
+  awaiting: 'Awaiting PO',
+  none: 'No PO',
+};
+
+/**
+ * The customer's PO decision as a writer takes it — the three fields of the
+ * PO itself plus the billing contact that stands in for one. Everything is
+ * already validated and parsed; see `parsePurchaseOrderForm` in
+ * ./purchase-order for the form-to-this step.
+ */
+export interface PurchaseOrderDetails {
+  po_status: PurchaseOrderStatus;
+  po_number: string | null;
+  po_amount: number | null;
+  po_date: string | null;
+  billing_contact_id: number | null;
+  billing_contact_name: string | null;
+  billing_contact_email: string | null;
+  billing_contact_phone: string | null;
+}
+
 export interface Quote {
   id: number;
   quote_number: string | null;
@@ -127,6 +153,41 @@ export interface QuoteDocInput {
   internal_notes: string | null;
   items: LineItemInput[];
 }
+
+/* ------------------------------------------------------- Quote versions */
+
+/**
+ * One field of a quote that read differently between two consecutive saved
+ * versions, as the history shows it: a label and the two values, already
+ * formatted. A line item added or removed is a change with one side blank.
+ */
+export interface QuoteChange {
+  label: string;
+  from: string | null;
+  to: string | null;
+}
+
+/**
+ * One saved version of a quote. Version 1 is the quote as first saved (or as
+ * it stood when history tracking began); every save that changed something
+ * adds the next one. `summary` is the one-line auto-generated description of
+ * what moved since the version before, and `changes` is the same thing field
+ * by field. The snapshot itself is only loaded when a version is opened.
+ */
+export interface QuoteVersion {
+  id: number;
+  quote_id: number;
+  version: number;
+  summary: string;
+  changes: QuoteChange[];
+  changed_by: number | null;
+  /** Joined for display. Null for the baseline, or once the user is deleted. */
+  changed_by_name: string | null;
+  created_at: string;
+}
+
+/** A version with the quote exactly as it was saved — header and line items. */
+export type QuoteVersionWithSnapshot = QuoteVersion & { snapshot: QuoteWithItems };
 
 /* ------------------------------------------------------------- Catalogs */
 
@@ -252,6 +313,26 @@ export interface Project {
   po_amount: number | null;
   /** The day the PO was received (YYYY-MM-DD). */
   po_date: string | null;
+  /**
+   * Where the job stands on paperwork when no PO number is on file. Asked the
+   * moment the quote is marked sold: `'received'` goes with a number,
+   * `'awaiting'` means the customer is sending one and the job is flagged
+   * until it lands, `'none'` means this customer doesn't issue POs and the job
+   * bills to a named contact instead. NULL on a job nobody has answered for —
+   * one sold before the question was asked — which the billing desk treats
+   * exactly as it always has: no PO on file.
+   */
+  po_status: PurchaseOrderStatus | null;
+  /**
+   * Who the invoice goes to when there is no PO — picked from the customer's
+   * contacts, or typed when the customer isn't on the books. The id links the
+   * contact record while it exists; the name, email and phone are copied so
+   * the job still says who to bill once the contact is edited or removed.
+   */
+  billing_contact_id: number | null;
+  billing_contact_name: string | null;
+  billing_contact_email: string | null;
+  billing_contact_phone: string | null;
   /**
    * When the job was marked complete — stamped automatically by the status
    * change, not typed. `end_date` is the date somebody entered for the work;

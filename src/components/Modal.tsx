@@ -53,7 +53,9 @@ export function Modal({
         data-state={state}
         // Modals are the one popover that keeps `transform-origin: center` —
         // they aren't anchored to a trigger, they arrive in the middle.
-        className={`anim-modal relative my-8 w-full rounded-xl border border-surface-line bg-white shadow-modal ${
+        // `text-left` because a dialog can be mounted from anywhere — a row's
+        // right-aligned actions cell included — and must not inherit that.
+        className={`anim-modal relative my-8 w-full rounded-xl border border-surface-line bg-white text-left shadow-modal ${
           wide ? 'max-w-3xl' : 'max-w-md'
         }`}
         onMouseDown={(e) => e.stopPropagation()}
