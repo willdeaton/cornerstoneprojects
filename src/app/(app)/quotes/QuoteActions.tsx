@@ -4,9 +4,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { quoteUndecided, type QuoteStatus } from '@/lib/types';
+import type { PurchaseOrderForm } from '@/lib/purchase-order';
 import { DropdownMenu } from '@/components/DropdownMenu';
 import { WonCelebration } from '@/components/WonCelebration';
 import { jobHref } from '@/lib/origins';
+import { MarkSoldDialog } from '@/components/quotes/MarkSoldDialog';
 import {
   convertQuoteAction,
   markQuoteAwaitingResponseAction,
@@ -27,7 +29,10 @@ export function QuoteActions({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
+  // The PO answer, held from the dialog until the celebration has run.
+  const [soldPo, setSoldPo] = useState<PurchaseOrderForm | null>(null);
   const router = useRouter();
 
   /**
@@ -48,24 +53,39 @@ export function QuoteActions({
   }
 
   /**
-   * Selling is the good news, so it gets the celebration — and gets it *first*.
-   * The conversion redirects to the new project, which would unmount this
-   * component and cut the overlay off mid-air, so the action waits until the
-   * celebration is done (or the user has clicked through it).
+   * Selling asks the PO question first — before the job exists, so the answer
+   * is written with it — then gets the celebration, and gets it *before* the
+   * conversion. The conversion redirects to the new project, which would
+   * unmount this component and cut the overlay off mid-air, so the action
+   * waits until the celebration is done (or the user has clicked through it).
    */
   function markSold() {
+    setAsking(true);
+  }
+
+  function soldConfirmed(po: PurchaseOrderForm) {
+    setAsking(false);
+    setSoldPo(po);
     setCelebrating(true);
   }
 
   function afterCelebration() {
     setCelebrating(false);
-    void run(() => convertQuoteAction(id));
+    const po = soldPo;
+    setSoldPo(null);
+    if (po) void run(() => convertQuoteAction(id, po));
   }
 
   const undecided = quoteUndecided(status);
 
   return (
     <>
+      <MarkSoldDialog
+        quoteId={id}
+        open={asking}
+        onCancel={() => setAsking(false)}
+        onConfirm={soldConfirmed}
+      />
       <WonCelebration
         open={celebrating}
         headline="Sold!"
@@ -103,6 +123,13 @@ export function QuoteActions({
                 Open Project →
               </Link>
             )}
+            <Link
+              href={`/quotes/${id}/edit?history=1`}
+              className="menu-item"
+              onClick={close}
+            >
+              Version History
+            </Link>
             {status === 'open' && (
               <button
                 className="menu-item"

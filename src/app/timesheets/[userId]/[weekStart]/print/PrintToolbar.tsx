@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { pdfOptions } from '@/lib/pdf-options';
 
 /**
  * Screen-only controls above the timesheet: back to the review table, the
@@ -20,14 +21,7 @@ export function PrintToolbar({ backHref, fileName }: { backHref: string; fileNam
       // Loaded lazily and client-side only — html2pdf touches window/document.
       const html2pdf = (await import('html2pdf.js')).default;
       await html2pdf()
-        .set({
-          margin: 0,
-          filename: `${fileName}.pdf`,
-          image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-          jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
-          pagebreak: { mode: ['css', 'legacy'] },
-        })
+        .set(pdfOptions(fileName))
         .from(el)
         .save();
     } finally {

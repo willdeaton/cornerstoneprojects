@@ -86,12 +86,21 @@ export default async function UsersPage() {
                   </td>
                   <td className="px-4 py-3 text-brand-gray">{shortDate(u.created_at)}</td>
                   <td className="px-4 py-3 text-right">
-                    <UserRowActions
-                      user={u}
-                      isSelf={u.id === me.id}
-                      canGrantAdmin={me.role === 'admin'}
-                      managers={managerOptions}
-                    />
+                    {/* An admin account is admins' alone to touch; a manager
+                        sees it listed, and that is all. The actions refuse
+                        on the server too — this just keeps the menu honest. */}
+                    {me.role === 'admin' || u.role !== 'admin' ? (
+                      <UserRowActions
+                        user={u}
+                        isSelf={u.id === me.id}
+                        canGrantAdmin={me.role === 'admin'}
+                        managers={managerOptions}
+                      />
+                    ) : (
+                      <span className="text-xs text-brand-gray" title="Only an admin can change an admin account">
+                        Admin only
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}

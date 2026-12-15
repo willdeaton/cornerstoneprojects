@@ -16,6 +16,7 @@ import {
   EMPTY_TALLY,
   type InvoiceTally,
 } from '@/lib/billing';
+import { pdfOptions } from '@/lib/pdf-options';
 
 /** ISO date (YYYY-MM-DD) in the browser's local time. */
 export function isoDate(d: Date): string {
@@ -143,6 +144,9 @@ function buildWorkbook(data: BackupPayload, XLSX: typeof import('xlsx')): ArrayB
         'PO #': p.po_number ?? '',
         'PO Amount': p.po_amount ?? '',
         'PO Received': p.po_date ?? '',
+        'PO Status': p.po_number ? 'Received' : p.po_status === 'awaiting' ? 'Awaiting PO' : p.po_status === 'none' ? 'No PO' : '',
+        'Bill To': p.billing_contact_name ?? '',
+        'Bill To Email': p.billing_contact_email ?? '',
         'Billing Stage': BILLING_STAGE_LABELS[billing.stage],
         Invoiced: billing.invoiced,
         'Left to Bill': Math.max(0, billing.leftToBill),
@@ -204,11 +208,26 @@ function buildWorkbook(data: BackupPayload, XLSX: typeof import('xlsx')): ArrayB
     data.customers.map((c) => ({
       Name: c.name,
       Abbreviation: c.abbreviation ?? '',
+      Residential: c.residential ? 'Yes' : 'No',
+      Region: c.region ?? '',
+      Status: c.status,
       Address: c.address ?? '',
+      City: c.city ?? '',
+      State: c.state ?? '',
+      Zip: c.zip ?? '',
       Phone: c.phone ?? '',
       Email: c.email ?? '',
+      'Billing Address': c.billing_address ?? '',
+      'Site Address': c.site_address ?? '',
+      Terms: c.terms ?? '',
+      'Tax Code': c.tax_code ?? '',
+      'Out of Town': c.out_of_town ? 'Yes' : 'No',
       Contacts: c.contacts
-        .map((ct) => [ct.name, ct.title, ct.email, ct.phone].filter(Boolean).join(' / '))
+        .map((ct) =>
+          [ct.name, ct.title, ct.email, ct.phone, ct.mobile, ct.is_main ? 'main' : null]
+            .filter(Boolean)
+            .join(' / ')
+        )
         .join('; '),
       Notes: c.notes ?? '',
     }))
@@ -307,13 +326,7 @@ export async function runBackup(
         const el = holder.firstElementChild as HTMLElement;
         await waitForImages(el);
         const blob = await html2pdf()
-          .set({
-            margin: 0,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-            jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
-            pagebreak: { mode: ['css', 'legacy'] },
-          })
+          .set(pdfOptions())
           .from(el)
           .outputPdf('blob');
         const base = `Quote-${safeName(String(q.quote_number || q.id))}`;
