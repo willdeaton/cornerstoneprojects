@@ -75,7 +75,7 @@ export default async function UsersPage() {
                     )}
                     {/* Being in the schedule is its own thing: an active user
                         who isn't crew never appears in the crew week. */}
-                    {u.active && !u.schedulable && (
+                    {!!u.active && !u.schedulable && (
                       <span
                         className="mt-0.5 block text-xs text-brand-gray"
                         title="The crew week doesn't offer this person — change it from the row menu"
