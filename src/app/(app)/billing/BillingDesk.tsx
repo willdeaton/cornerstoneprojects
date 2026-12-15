@@ -22,6 +22,7 @@ import { InvoiceSection } from '@/components/billing/InvoiceSection';
 import { PurchaseOrderCard } from '@/components/billing/PurchaseOrderCard';
 import { listJobInvoicesAction } from '@/app/actions/billing';
 import { jobHref } from '@/lib/origins';
+import { JobDetailsButton, JobPanelProvider } from '@/components/job/JobPanelHost';
 
 /**
  * The billing desk's list of jobs — a queue you can work *in*, not one that
@@ -318,6 +319,9 @@ export function BillingDesk({
   }
 
   return (
+    // The job panel opens off any row, so the whole desk sits inside its
+    // provider; the panel's own links carry `from=billing` back here.
+    <JobPanelProvider from="billing">
     <div>
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">
         <input
@@ -448,10 +452,10 @@ export function BillingDesk({
                       </th>
                     );
                   })}
-                  {/* The disclosure column: a control, so it has no label and
+                  {/* The disclosure column: controls, so it has no label and
                       never prints. */}
-                  <th className="no-print w-10 px-3 py-2.5">
-                    <span className="sr-only">Bill this job</span>
+                  <th className="no-print w-28 px-3 py-2.5">
+                    <span className="sr-only">Job details, and bill this job</span>
                   </th>
                 </tr>
               </thead>
@@ -475,6 +479,7 @@ export function BillingDesk({
         </div>
       )}
     </div>
+    </JobPanelProvider>
   );
 }
 
@@ -584,7 +589,11 @@ function BillingDeskRow({
         {/* The row behind it already toggles for the mouse; this is the real
             control — focusable, labelled, and what a keyboard or a screen
             reader uses. */}
-        <td className="no-print px-3 py-3 text-right">
+        <td className="no-print whitespace-nowrap px-3 py-3 text-right">
+          {/* The job itself, without leaving the queue — the question a row
+              can't answer ("what is this job, where is it, who was on it")
+              used to cost a trip to the job page and the way back. */}
+          <JobDetailsButton projectId={p.id} />
           <button
             type="button"
             aria-expanded={open}
@@ -685,12 +694,18 @@ function BillingDeskRow({
               )}
             </div>
 
-            <div className="mt-4 border-t border-surface-line pt-3">
+            <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-surface-line pt-3 text-xs font-semibold">
+              <JobDetailsButton
+                projectId={p.id}
+                label="Job details"
+                className="text-brand-green-dark hover:underline"
+                title="The schedule, notes, time and files on this job — without leaving the desk"
+              />
               <Link
                 href={jobHref(p.id, { from: 'billing' })}
-                className="text-xs font-semibold text-brand-green-dark hover:underline"
+                className="text-brand-green-dark hover:underline"
               >
-                Open the job for everything else →
+                Open the full job →
               </Link>
             </div>
           </td>
