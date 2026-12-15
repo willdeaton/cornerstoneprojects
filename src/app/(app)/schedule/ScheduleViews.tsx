@@ -11,7 +11,6 @@ import { useScheduleLive } from '@/components/useScheduleLive';
 import type { DraftJob } from './PublishModal';
 import type { SubOption, WorkerOption } from './TaskModal';
 import type { PublishedInfo } from './PublishBar';
-import { JobPanelProvider } from '@/components/job/JobPanelHost';
 
 type View = 'timeline' | 'crew';
 
@@ -127,9 +126,6 @@ export function ScheduleViews({
   useScheduleLive({ paused: draft.saving });
 
   return (
-    // Either view can open a job in the side panel — the board from a job's
-    // header, the crew week from a card — so the provider sits over both.
-    <JobPanelProvider from="schedule">
     <div className="space-y-4">
       <ScheduleSaveBar draft={draft} drafts={drafts} holidays={holidays} canPublish />
 
@@ -179,6 +175,5 @@ export function ScheduleViews({
         />
       )}
     </div>
-    </JobPanelProvider>
   );
 }

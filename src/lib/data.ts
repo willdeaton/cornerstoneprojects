@@ -1168,49 +1168,6 @@ export interface BillingProjectRow {
  * Ordered oldest-completion-first, because that's the order the work wants
  * doing — the job that has been sitting longest is the one to bill next.
  */
-/**
- * What the job's lifecycle strip needs beyond the project row — how many
- * phases it has, and its invoice tally — in one round trip, so the job layout
- * can draw the strip on every tab without paying for a phase listing and an
- * invoice listing to do it.
- */
-export async function getJobLifecycleFacts(
-  projectId: number
-): Promise<{ phaseCount: number; tally: InvoiceTally }> {
-  const row = await one<{
-    phase_count: number;
-    inv_count: number;
-    billed_count: number;
-    paid_count: number;
-    invoiced_total: string | null;
-    billed_total: string | null;
-    paid_total: string | null;
-  }>(
-    `SELECT
-       (SELECT COUNT(*) FROM schedule_tasks WHERE project_id = $1) AS phase_count,
-       COUNT(i.*)                                             AS inv_count,
-       COUNT(i.*) FILTER (WHERE i.billed OR i.paid)           AS billed_count,
-       COUNT(i.*) FILTER (WHERE i.paid)                       AS paid_count,
-       SUM(i.amount)                                          AS invoiced_total,
-       SUM(CASE WHEN i.billed OR i.paid THEN i.amount ELSE 0 END) AS billed_total,
-       SUM(CASE WHEN i.paid THEN i.amount ELSE 0 END)         AS paid_total
-     FROM project_invoices i
-     WHERE i.project_id = $1`,
-    [projectId]
-  );
-  return {
-    phaseCount: Number(row?.phase_count ?? 0),
-    tally: {
-      count: Number(row?.inv_count ?? 0),
-      billedCount: Number(row?.billed_count ?? 0),
-      paidCount: Number(row?.paid_count ?? 0),
-      invoiced: Number(row?.invoiced_total ?? 0),
-      billed: Number(row?.billed_total ?? 0),
-      paid: Number(row?.paid_total ?? 0),
-    },
-  };
-}
-
 export async function listBillingProjects(): Promise<BillingProjectRow[]> {
   const rows = await q<
     Project & {

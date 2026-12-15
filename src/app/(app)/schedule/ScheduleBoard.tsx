@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { readListFilters, writeListFilters } from '@/lib/list-state';
 import Link from 'next/link';
 import { jobHref } from '@/lib/origins';
-import { JobDetailsButton } from '@/components/job/JobPanelHost';
 import { shortDate } from '@/lib/format';
 import {
   addDays,
@@ -705,12 +704,6 @@ export function ScheduleBoard({
                                 <span className={`badge ${STATUS_BADGE[g.status]}`}>
                                   {PROJECT_STATUS_LABELS[g.status]}
                                 </span>
-                                {/* The job in a side panel — status, money,
-                                    notes, billing — without leaving the board. */}
-                                <JobDetailsButton
-                                  projectId={g.projectId}
-                                  className="rounded px-1 text-[11px] font-semibold text-brand-green-dark hover:underline"
-                                />
                                 {g.onHold && !over && (
                                   <OnHoldBadge reason={g.onHoldReason} since={g.onHoldSince} />
                                 )}
