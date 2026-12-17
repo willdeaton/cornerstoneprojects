@@ -259,6 +259,7 @@ function headerValues(input: QuoteDocInput, total: number): unknown[] {
     input.notes ?? null,
     input.prepared_by ?? null,
     input.internal_notes ?? null,
+    input.exclusions ?? null,
   ];
 }
 
@@ -276,8 +277,8 @@ export async function createQuoteWithItems(
          (quote_number, customer, project_name, category, bid_value, date_received,
           customer_contact, customer_email, customer_phone, customer_address,
           project_location, issue_date, valid_until, tax_rate, markup_rate, terms, notes,
-          prepared_by, internal_notes, source, week_of)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+          prepared_by, internal_notes, exclusions, source, week_of)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
        RETURNING id`,
       [...headerValues(input, total), opts?.source ?? 'manual', opts?.week_of ?? null]
     );
@@ -335,8 +336,8 @@ export async function updateQuoteWithItems(
          date_received=$6, customer_contact=$7, customer_email=$8, customer_phone=$9,
          customer_address=$10, project_location=$11, issue_date=$12, valid_until=$13,
          tax_rate=$14, markup_rate=$15, terms=$16, notes=$17, prepared_by=$18,
-         internal_notes=$19, updated_at=now()
-       WHERE id=$20`,
+         internal_notes=$19, exclusions=$20, updated_at=now()
+       WHERE id=$21`,
       [...headerValues(input, total), id]
     );
     await client.query('DELETE FROM quote_line_items WHERE quote_id = $1', [id]);

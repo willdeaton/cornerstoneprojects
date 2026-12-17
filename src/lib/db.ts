@@ -231,6 +231,10 @@ async function migrate(pool: Pool) {
     -- Internal-only notes kept alongside the quote for the team's reference.
     -- Never rendered on the customer-facing PDF.
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS internal_notes    TEXT;
+    -- What the price does NOT cover, as rich text (same allowlist as a line
+    -- item's description). Printed in bold as "Exclusions:" directly under the
+    -- last line item on the customer PDF; nothing is printed when it is blank.
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS exclusions        TEXT;
 
     -- Line items split into an internal pricing worksheet ('pricing', hidden
     -- from the customer PDF) and customer-facing lines ('display', shown on the

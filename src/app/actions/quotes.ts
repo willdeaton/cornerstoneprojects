@@ -16,6 +16,7 @@ import {
   quoteNumberExists,
 } from '@/lib/data';
 import { quoteUndecided, type QuoteDocInput } from '@/lib/types';
+import { isRichTextEmpty, sanitizeRichText } from '@/lib/richtext';
 import { quoteNumberBase } from '@/lib/quote-number';
 import { addDays, today } from '@/lib/schedule-math';
 import { safeListHref } from '@/lib/list-state';
@@ -50,11 +51,26 @@ export async function suggestQuoteNumberAction(
   return { number: await nextAvailableQuoteNumber(base, quoteId) };
 }
 
+/** Where the builder lands after a save — see `createQuoteDocAction`. */
+export type AfterSave = 'pdf' | 'list' | 'stay' | 'new';
+
+/**
+ * The href a save of quote `id` redirects to. `'new'` opens a blank builder:
+ * the `from` parameter is only there to key the New Quote page's form, so the
+ * builder remounts empty instead of keeping the quote that was just saved.
+ */
+function afterHref(id: number, after: Exclude<AfterSave, 'stay'>, returnTo?: string): string {
+  if (after === 'pdf') return `/quotes/${id}/print`;
+  if (after === 'new') return `/quotes/new?from=${id}`;
+  return safeListHref(returnTo, '/quotes');
+}
+
 /**
  * Create a quote document. `after` controls where the user lands: `'pdf'`
- * opens the printable page, `'list'` returns to the quotes list, and `'stay'`
- * returns `{ ok: true, id, … }` instead of redirecting so the builder can move
- * to the new quote's edit page without leaving the form.
+ * opens the printable page, `'list'` returns to the quotes list, `'new'` opens
+ * a blank builder for the next quote, and `'stay'` returns `{ ok: true, id, … }`
+ * instead of redirecting so the builder can move to the new quote's edit page
+ * without leaving the form.
  *
  * `returnTo` is the list URL the builder was opened from, so `'list'` comes
  * back to that tab rather than the default one. Ignored unless it is a plain
@@ -66,7 +82,7 @@ export async function suggestQuoteNumberAction(
  */
 export async function createQuoteDocAction(
   input: QuoteDocInput,
-  after: 'pdf' | 'list' | 'stay' = 'pdf',
+  after: AfterSave = 'pdf',
   returnTo?: string
 ) {
   await requireUser();
@@ -78,13 +94,13 @@ export async function createQuoteDocAction(
   revalidatePath('/quotes');
   revalidatePath('/dashboard');
   if (after === 'stay') return { ok: true, id, saved, sent: doc.items.length };
-  redirect(after === 'pdf' ? `/quotes/${id}/print` : safeListHref(returnTo, '/quotes'));
+  redirect(afterHref(id, after, returnTo));
 }
 
 /**
  * Update an existing quote document. `after` controls where the user lands:
  * `'pdf'` opens the printable page, `'list'` returns to the quotes list (see
- * `returnTo` above), and `'stay'` keeps them on the edit page (returning
+ * `returnTo` above), `'new'` opens a blank builder, and `'stay'` keeps them on the edit page (returning
  * `{ ok: true, saved, sent }` instead of redirecting) so a plain Save can
  * persist without leaving the form — and so the builder can check that every
  * line it sent was actually stored.
@@ -100,7 +116,7 @@ export async function createQuoteDocAction(
 export async function updateQuoteDocAction(
   id: number,
   input: QuoteDocInput,
-  after: 'pdf' | 'list' | 'stay' = 'pdf',
+  after: AfterSave = 'pdf',
   returnTo?: string
 ) {
   await requireUser();
@@ -112,12 +128,12 @@ export async function updateQuoteDocAction(
   revalidatePath('/dashboard');
   revalidatePath(`/quotes/${id}/print`);
 
-  const next = after === 'pdf' ? `/quotes/${id}/print` : safeListHref(returnTo, '/quotes');
+  const next = after === 'stay' ? null : afterHref(id, after, returnTo);
   // Null on a quote that was never sold, or whose job already agrees with it.
   const sync = await quoteSyncStateAction(id);
-  if (sync) return { ok: true, saved, sent: doc.items.length, sync, next: after === 'stay' ? null : next };
+  if (sync) return { ok: true, saved, sent: doc.items.length, sync, next };
 
-  if (after === 'stay') return { ok: true, saved, sent: doc.items.length };
+  if (next === null) return { ok: true, saved, sent: doc.items.length };
   redirect(next);
 }
 
@@ -125,8 +141,8 @@ export async function updateQuoteDocAction(
  * Copy a quote into a brand-new open quote and return the new quote's id.
  *
  * Everything the user typed comes across — customer and contact details, the
- * job description, every worksheet, base and option line, terms, notes, tax
- * and markup — but the copy is a new estimate, not a snapshot: it is issued
+ * job description, every worksheet, base and option line, terms, notes,
+ * exclusions, tax and markup — but the copy is a new estimate, not a snapshot: it is issued
  * today (Valid Until moves with it, 60 days out like any new quote), it starts
  * as Open regardless of what the original became, and it carries its own
  * quote number.
@@ -170,6 +186,7 @@ export async function duplicateQuoteAction(id: number) {
     notes: source.notes,
     prepared_by: source.prepared_by,
     internal_notes: source.internal_notes,
+    exclusions: source.exclusions,
     items: source.line_items.map((it) => ({
       kind: it.kind,
       description: it.description,
@@ -228,6 +245,9 @@ function sanitizeDoc(input: QuoteDocInput): QuoteDocInput {
     notes: clean(input.notes),
     prepared_by: clean(input.prepared_by),
     internal_notes: clean(input.internal_notes),
+    // Rich text like a line item's description, and held to the same allowlist
+    // on the way in — the PDF renders it as markup, so nothing else may get in.
+    exclusions: isRichTextEmpty(input.exclusions) ? null : sanitizeRichText(input.exclusions),
     items: (input.items ?? [])
       // Blank rows are dropped — except a priced option line, which is still
       // worth keeping even if its description was left empty.

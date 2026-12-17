@@ -14,6 +14,7 @@
     "seed": "node --experimental-strip-types scripts/seed.ts"
   },
   "dependencies": {
+    "@react-pdf/renderer": "^4.9.2",
     "bcryptjs": "^2.4.3",
     "html2pdf.js": "^0.10.3",
     "jszip": "^3.10.1",

@@ -5,10 +5,14 @@ import { sanitizeRichText, richTextToPlain } from '@/lib/richtext';
 import { blockTotals, groupQuoteLines, shownAmount } from '@/lib/quote-math';
 
 /**
- * The customer-facing quote document. Pure and dependency-free (no hooks, no
- * server-only imports) so it renders identically on the server print page and
- * when the Backup panel converts many quotes to PDF client-side via
- * `renderToStaticMarkup`.
+ * The customer-facing quote document, on screen. Pure and dependency-free (no
+ * hooks, no server-only imports) so it renders on the server print page and
+ * can be computed from anywhere.
+ *
+ * The downloadable PDF is the same document drawn by `QuotePdf.tsx` from the
+ * same `computeQuoteView` — a block added here belongs there too. Rows carry
+ * `break-inside-avoid` so the browser's own print keeps each line item whole
+ * as well.
  */
 
 /** One pricing option as printed: its name, its lines, and its own total. */
@@ -62,6 +66,20 @@ export function QuoteDocument({
   company: CompanyInfo;
 }) {
   const { displayItems, optionGroups, hasItems, shownAmounts, total } = computeQuoteView(quote);
+  const showBase = hasItems || optionGroups.length === 0;
+  const exclusions = sanitizeRichText(quote.exclusions);
+
+  // "Exclusions:" goes directly under the last line item. An options-only quote
+  // has no base table, so there it follows the options — still the last priced
+  // line on the page. Nothing prints when there are none.
+  const exclusionsRow = exclusions ? (
+    <tr className="break-inside-avoid border-b border-black/5 align-top">
+      <td colSpan={2} className="py-2 pr-2 text-brand-ink">
+        <p className="mb-0.5 font-semibold">Exclusions:</p>
+        <div className="rich-text" dangerouslySetInnerHTML={{ __html: exclusions }} />
+      </td>
+    </tr>
+  ) : null;
 
   return (
     <div
@@ -129,7 +147,7 @@ export function QuoteDocument({
 
       {/* Line items + Total. Skipped when the quote is options-only (the
           Pricing Options block below carries the prices instead). */}
-      {(hasItems || optionGroups.length === 0) && (
+      {showBase && (
         <>
           <table className="mt-6 w-full text-sm">
             <thead>
@@ -140,7 +158,7 @@ export function QuoteDocument({
             </thead>
             <tbody>
               {!hasItems ? (
-                <tr className="border-b border-black/5 align-top">
+                <tr className="break-inside-avoid border-b border-black/5 align-top">
                   <td className="py-2 pr-2 text-brand-ink whitespace-pre-line">
                     {quote.project_name || quote.customer}
                   </td>
@@ -148,7 +166,7 @@ export function QuoteDocument({
                 </tr>
               ) : (
                 displayItems.map((li, idx) => (
-                  <tr key={li.id} className="border-b border-black/5 align-top">
+                  <tr key={li.id} className="break-inside-avoid border-b border-black/5 align-top">
                     <td
                       className="rich-text py-2 pr-2 text-brand-ink"
                       dangerouslySetInnerHTML={{ __html: sanitizeRichText(li.description) }}
@@ -159,6 +177,7 @@ export function QuoteDocument({
                   </tr>
                 ))
               )}
+              {exclusionsRow}
             </tbody>
           </table>
 
@@ -188,7 +207,7 @@ export function QuoteDocument({
             <table className="w-full text-sm">
               <tbody>
                 {optionGroups.map((g) => (
-                  <tr key={g.rows[0].id} className="border-b border-black/5 align-top">
+                  <tr key={g.rows[0].id} className="break-inside-avoid border-b border-black/5 align-top">
                     <td
                       className="rich-text py-2 pr-2 text-brand-ink"
                       dangerouslySetInnerHTML={{ __html: sanitizeRichText(g.rows[0].description) }}
@@ -220,7 +239,7 @@ export function QuoteDocument({
                   <table className="w-full text-sm">
                     <tbody>
                       {g.rows.map((li, idx) => (
-                        <tr key={li.id} className="border-b border-black/5 align-top">
+                        <tr key={li.id} className="break-inside-avoid border-b border-black/5 align-top">
                           <td
                             className="rich-text py-2 pr-2 text-brand-ink"
                             dangerouslySetInnerHTML={{ __html: sanitizeRichText(li.description) }}
@@ -244,6 +263,11 @@ export function QuoteDocument({
                 </div>
               )
             )
+          )}
+          {!showBase && exclusionsRow && (
+            <table className="mt-2 w-full text-sm">
+              <tbody>{exclusionsRow}</tbody>
+            </table>
           )}
         </div>
       )}

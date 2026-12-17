@@ -4,10 +4,9 @@
  * multi-sheet workbook, renders every quote to PDF, gathers project files and
  * packages the lot into a ZIP that downloads in the browser.
  *
- * Everything runs client-side, so this lives in a `.tsx` client module (it
- * renders <QuoteDocument/>) and is imported by the panel and the reminder.
+ * Everything runs client-side, so this lives in a client module imported by
+ * the panel and the reminder.
  */
-import { QuoteDocument } from '@/app/quotes/[id]/print/QuoteDocument';
 import { richTextToPlain } from '@/lib/richtext';
 import type { BackupPayload } from '@/lib/backup-types';
 import {
@@ -33,22 +32,6 @@ function safeName(s: string): string {
  *  that were both scanned as "invoice.pdf" can't collide. */
 function invoicePdfName(invoiceId: number, filename: string): string {
   return `${invoiceId}-${safeName(filename)}`;
-}
-
-/** Resolve once every <img> in the node has loaded (or errored) so html2canvas
- *  captures the logo rather than a blank box. */
-function waitForImages(el: HTMLElement): Promise<void> {
-  const imgs = Array.from(el.querySelectorAll('img'));
-  return Promise.all(
-    imgs.map((img) =>
-      img.complete
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => {
-            img.addEventListener('load', () => resolve(), { once: true });
-            img.addEventListener('error', () => resolve(), { once: true });
-          })
-    )
-  ).then(() => undefined);
 }
 
 /** Build the multi-sheet workbook and return it as an ArrayBuffer. The `xlsx`
@@ -285,44 +268,22 @@ export async function runBackup(
   const zip = new JSZip();
   zip.file('data.xlsx', buildWorkbook(data, XLSX));
 
-  // Render each quote to PDF client-side, reusing the exact print layout.
+  // Render each quote to PDF client-side — the same vector PDF the quote's own
+  // Download button produces, out of the same pipeline (see quote-pdf.tsx).
   if (data.quotes.length > 0) {
-    const { renderToStaticMarkup } = await import('react-dom/server');
-    const html2pdf = (await import('html2pdf.js')).default;
-
-    const holder = document.createElement('div');
-    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:8.5in;background:#ffffff;';
-    document.body.appendChild(holder);
+    const { renderQuotePdf } = await import('@/app/quotes/[id]/print/quote-pdf');
     const quotesFolder = zip.folder('quotes')!;
     // Guarantee unique names: quote numbers can repeat (or be blank), which
     // would otherwise overwrite an earlier quote's PDF inside the zip.
     const usedNames = new Set<string>();
-    try {
-      for (let i = 0; i < data.quotes.length; i++) {
-        const q = data.quotes[i];
-        onProgress(`Rendering quote PDFs… (${i + 1} of ${data.quotes.length})`);
-        holder.innerHTML = renderToStaticMarkup(
-          <QuoteDocument quote={q} company={data.company} />
-        );
-        const el = holder.firstElementChild as HTMLElement;
-        await waitForImages(el);
-        const blob = await html2pdf()
-          .set({
-            margin: 0,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-            jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' },
-            pagebreak: { mode: ['css', 'legacy'] },
-          })
-          .from(el)
-          .outputPdf('blob');
-        const base = `Quote-${safeName(String(q.quote_number || q.id))}`;
-        const name = usedNames.has(base) ? `${base}-${q.id}` : base;
-        usedNames.add(name);
-        quotesFolder.file(`${name}.pdf`, blob);
-      }
-    } finally {
-      document.body.removeChild(holder);
+    for (let i = 0; i < data.quotes.length; i++) {
+      const q = data.quotes[i];
+      onProgress(`Rendering quote PDFs… (${i + 1} of ${data.quotes.length})`);
+      const blob = await renderQuotePdf(q, data.company);
+      const base = `Quote-${safeName(String(q.quote_number || q.id))}`;
+      const name = usedNames.has(base) ? `${base}-${q.id}` : base;
+      usedNames.add(name);
+      quotesFolder.file(`${name}.pdf`, blob);
     }
   }
 

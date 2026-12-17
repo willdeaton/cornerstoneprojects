@@ -7,11 +7,18 @@ import { QuoteBuilder } from '../QuoteBuilder';
 
 export const dynamic = 'force-dynamic';
 
-export default async function NewQuotePage() {
+export default async function NewQuotePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string }>;
+}) {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   if (user.role === 'employee') redirect('/time');
 
+  // "Save & new" lands here from the quote it just saved. The form is keyed on
+  // that quote so it remounts blank instead of keeping what was just saved.
+  const { from } = await searchParams;
   const [customers, pricingItems, units, categories, company] = await Promise.all([
     listCustomersWithContacts(),
     listPricingItems(),
@@ -24,6 +31,7 @@ export default async function NewQuotePage() {
     <div>
       <PageHeader title="New Quote" subtitle="Build a customer quote from scratch" />
       <QuoteBuilder
+        key={from ?? 'blank'}
         customers={customers}
         pricingItems={pricingItems}
         units={units}

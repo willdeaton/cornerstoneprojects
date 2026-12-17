@@ -23,13 +23,17 @@ import type {
   Unit,
   Category,
 } from '@/lib/types';
-import { COST_TYPES } from '@/lib/types';
+import { COST_TYPES, quoteUndecided } from '@/lib/types';
 import {
   createQuoteDocAction,
   updateQuoteDocAction,
   suggestQuoteNumberAction,
   duplicateQuoteAction,
+  deleteQuoteAction,
+  convertQuoteAction,
+  type AfterSave,
 } from '@/app/actions/quotes';
+import { WonCelebration } from '@/components/WonCelebration';
 import type { QuoteSyncState } from '@/lib/quote-sync';
 import { QuoteRevisionDialog } from '@/components/quotes/QuoteRevisionDialog';
 import { ABBREVIATION_LENGTH, normalizeAbbreviation, quoteNumberBase } from '@/lib/quote-number';
@@ -72,9 +76,10 @@ interface NewPriceItem {
 
 /**
  * Where the user lands after saving: `'stay'` persists in place and keeps the
- * edit form open, `'list'` returns to the quotes list, `'pdf'` opens the PDF.
+ * edit form open, `'list'` returns to the quotes list, `'pdf'` opens the PDF,
+ * `'new'` opens a blank builder for the next quote.
  */
-type SaveMode = 'stay' | 'list' | 'pdf';
+type SaveMode = AfterSave;
 
 /** Default per-line markup for new customer-facing lines, as a whole percent. */
 const DEFAULT_MARKUP = '32';
@@ -398,6 +403,11 @@ export function QuoteBuilder({
   // stays off while there are unsaved edits that the copy wouldn't carry.
   const [duplicatePrompt, setDuplicatePrompt] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  // Marking sold: the celebration plays first, then the conversion runs — see
+  // `markSold`. `selling` covers the conversion itself.
+  const [celebrating, setCelebrating] = useState(false);
+  const [selling, setSelling] = useState(false);
 
   const initialIssueDate = quote?.issue_date ?? new Date().toISOString().slice(0, 10);
   const [header, setHeader] = useState({
@@ -422,6 +432,9 @@ export function QuoteBuilder({
     // editable, and existing quotes keep their saved value.
     prepared_by: quote ? quote.prepared_by ?? '' : currentUserName,
     internal_notes: quote?.internal_notes ?? '',
+    // Rich text, like a line item's description — normalized to editor HTML so
+    // it loads into the editor cleanly.
+    exclusions: sanitizeRichText(quote?.exclusions),
   });
   // Once the user edits Valid Until by hand we stop auto-syncing it to
   // issue date + 60 days. Existing quotes never auto-sync.
@@ -1089,9 +1102,16 @@ export function QuoteBuilder({
       notes: header.notes || null,
       prepared_by: header.prepared_by || null,
       internal_notes: header.internal_notes || null,
+      exclusions: isRichTextEmpty(header.exclusions) ? null : header.exclusions,
       items,
     };
     setSaving(true);
+    // A save that redirects never comes back here, so a stash left behind
+    // would offer the just-saved quote back as "unsaved changes" on the next
+    // visit — most visibly on Save & new, which lands straight on a blank
+    // form. Cleared up front; if the save is refused the form is still here
+    // and the next keystroke stashes it again.
+    if (mode !== 'stay') draft.clear();
     try {
       const res = quote
         ? await updateQuoteDocAction(quote.id, payload, mode, listHref)
@@ -1170,6 +1190,82 @@ export function QuoteBuilder({
   }
 
   /**
+   * Open the PDF. Unsaved edits are saved on the way, so what opens is always
+   * the quote as it stands on screen; a clean quote just opens.
+   */
+  function viewPdf() {
+    if (quote && !dirty) {
+      router.push(`/quotes/${quote.id}/print`);
+      return;
+    }
+    save('pdf');
+  }
+
+  /** Save, then start the next quote on a blank form. A clean quote just moves on. */
+  function saveAndNew() {
+    if (quote && !dirty) {
+      router.push('/quotes/new');
+      return;
+    }
+    save('new');
+  }
+
+  /** Delete the quote outright, after asking. Returns to the list it was opened from. */
+  async function deleteThis() {
+    if (!quote) return;
+    if (!confirm('Delete this quote? This cannot be undone.')) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await deleteQuoteAction(quote.id);
+      // Nothing to recover any more.
+      draft.clear();
+      router.push(listHref);
+    } catch {
+      setError('Could not delete the quote. Please try again.');
+      setDeleting(false);
+    }
+  }
+
+  /**
+   * Mark the quote sold and turn it into a job. The button is only live on a
+   * saved, undecided quote: the job is built from the stored quote, so unsaved
+   * edits would be left behind, and a sold or lost quote has already been
+   * decided (the list's Reopen is the way back from those).
+   *
+   * Selling is the good news, so it gets the celebration — and gets it first.
+   * The conversion redirects to the new project, which would unmount this
+   * component and cut the overlay off mid-air, so the action waits until the
+   * celebration is done (or the user has clicked through it).
+   */
+  function markSold() {
+    if (!quote || dirty || !quoteUndecided(quote.status)) return;
+    setError(null);
+    setCelebrating(true);
+  }
+
+  async function afterCelebration() {
+    setCelebrating(false);
+    if (!quote) return;
+    setSelling(true);
+    try {
+      const res = await convertQuoteAction(quote.id);
+      // On success the action redirects to the new project and this unmounts;
+      // a refusal (sold from another tab in the meantime) comes back as text.
+      if (res && typeof res === 'object' && 'error' in res) {
+        setError(String(res.error));
+        setSelling(false);
+      }
+    } catch (err) {
+      if (err && typeof err === 'object' && 'digest' in err && String((err as { digest: string }).digest).startsWith('NEXT_REDIRECT')) {
+        throw err;
+      }
+      setError('Could not mark the quote sold. Please try again.');
+      setSelling(false);
+    }
+  }
+
+  /**
    * Leave the builder. If there are unsaved edits, prompt to save first;
    * otherwise go straight back to the quotes list.
    */
@@ -1180,6 +1276,12 @@ export function QuoteBuilder({
     }
     router.push(listHref);
   }
+
+  // Any action in flight. Each button reports its own state in its label; the
+  // rest just wait.
+  const busy = saving || duplicating || deleting || selling;
+  // Only a saved, undecided quote can be sold — see `markSold`.
+  const canSell = !!quote && quoteUndecided(quote.status);
 
   /**
    * Copy this quote into a new one and open it. The server hands the copy its
@@ -1417,6 +1519,22 @@ export function QuoteBuilder({
               + Add Line
             </button>
 
+            {/* Exclusions — what the price doesn't cover. On the PDF it prints in
+                bold as "Exclusions:" directly under the last line item, so it
+                lives directly under the line items here too. */}
+            <div className="mt-4">
+              <label className="label">Exclusions</label>
+              <RichTextEditor
+                value={header.exclusions}
+                onChange={(html) => setHeader((h) => ({ ...h, exclusions: html }))}
+                placeholder="Permits and fees, after-hours work, repairs to the existing substrate …"
+              />
+              <p className="mt-1 text-xs text-brand-gray">
+                Printed as <span className="font-semibold text-brand-ink">Exclusions:</span> directly
+                under the last line item. Leave it blank and nothing prints.
+              </p>
+            </div>
+
             {showBaseTotal && (
               <TotalsPanel rows={baseEntries.map((e) => e.row)} label="Total" explain />
             )}
@@ -1497,6 +1615,7 @@ export function QuoteBuilder({
             {optionBlocks.length > 0 && (
               <> · {optionBlocks.length} pricing option{optionBlocks.length === 1 ? '' : 's'}</>
             )}
+            {!isRichTextEmpty(header.exclusions) && <> · exclusions set</>}
           </p>
         )}
       </div>
@@ -1876,54 +1995,83 @@ export function QuoteBuilder({
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
+      {/* The action row. One row, right-aligned, in a fixed order: the
+          destructive one first and furthest from Save, Save last. Every button
+          goes quiet while any of them is working. */}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {quote && (
           <div className="mr-auto flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setDuplicatePrompt(true)}
-              disabled={saving || duplicating || dirty}
-              title={dirty ? 'Save your changes first — the copy is made from the saved quote.' : 'Copy this quote into a new one with its own quote number'}
-            >
-              {duplicating ? 'Duplicating…' : 'Duplicate'}
-            </button>
-            {hasSavedInPlace && !dirty && !saving && (
+            {hasSavedInPlace && !dirty && !busy && (
               <span className="text-sm font-medium text-brand-green">Saved ✓</span>
             )}
-            {dirty && !saving && (
-              <span className="text-xs text-brand-gray">Save before duplicating</span>
-            )}
+            {dirty && !busy && <span className="text-xs text-brand-gray">Unsaved changes</span>}
           </div>
         )}
         {quote ? (
           <>
-            {/* The quote already exists, so leaving is always a Close — never a
-                Cancel. Unsaved edits are still caught by handleClose. */}
-            <button type="button" className="btn-secondary" onClick={handleClose} disabled={saving}>
-              Close
+            <button type="button" className="btn-danger-soft" onClick={deleteThis} disabled={busy}>
+              {deleting ? 'Deleting…' : 'Delete'}
             </button>
-            <button type="button" className="btn-secondary" onClick={() => save('stay')} disabled={saving || !dirty}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setDuplicatePrompt(true)}
+              disabled={busy || dirty}
+              title={dirty ? 'Save your changes first — the copy is made from the saved quote.' : 'Copy this quote into a new one with its own quote number'}
+            >
+              {duplicating ? 'Duplicating…' : 'Duplicate'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={markSold}
+              disabled={busy || dirty || !canSell}
+              title={
+                quote.status === 'sold'
+                  ? 'This quote has already been marked sold.'
+                  : !canSell
+                    ? 'This quote was marked lost — reopen it from the quotes list first.'
+                    : dirty
+                      ? 'Save your changes first — the job is created from the saved quote.'
+                      : 'Mark this quote sold and set up its project'
+              }
+            >
+              {selling ? 'Marking sold…' : 'Mark as Sold'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={viewPdf} disabled={busy}>
+              View PDF
+            </button>
+            <button type="button" className="btn-secondary" onClick={saveAndNew} disabled={busy}>
+              Save &amp; new
+            </button>
+            <button type="button" className="btn-primary" onClick={() => save('stay')} disabled={busy || !dirty}>
               {saving ? 'Saving…' : 'Save'}
-            </button>
-            <button type="button" className="btn-primary" onClick={() => save('pdf')} disabled={saving}>
-              {saving ? 'Saving…' : 'Save & View PDF'}
             </button>
           </>
         ) : (
           <>
-            <button type="button" className="btn-secondary" onClick={handleClose} disabled={saving}>
+            <button type="button" className="btn-secondary" onClick={handleClose} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="btn-secondary" onClick={() => save('stay')} disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
+            <button type="button" className="btn-secondary" onClick={viewPdf} disabled={busy}>
+              View PDF
             </button>
-            <button type="button" className="btn-primary" onClick={() => save('pdf')} disabled={saving}>
-              {saving ? 'Saving…' : 'Create & View PDF'}
+            <button type="button" className="btn-secondary" onClick={saveAndNew} disabled={busy}>
+              Save &amp; new
+            </button>
+            <button type="button" className="btn-primary" onClick={() => save('stay')} disabled={busy}>
+              {saving ? 'Saving…' : 'Save'}
             </button>
           </>
         )}
       </div>
+
+      <WonCelebration
+        open={celebrating}
+        headline="Sold!"
+        subline="Setting the project up…"
+        onDone={() => void afterCelebration()}
+      />
 
       {duplicatePrompt && quote && (
         <Modal

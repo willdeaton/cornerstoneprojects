@@ -24,6 +24,19 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     PDF) live under the quote's Internal Notes & Documents card. Drag them onto
     the drop zone, several at a time, or click to browse — the same uploader a
     project's Files tab uses.
+  - **Exclusions** — what the price does *not* cover, written directly under the
+    line items (bold, underline and bullets, like a line item) and printed in
+    bold as **Exclusions:** directly under the last line item on the PDF. Leave
+    it blank and nothing prints.
+  - **The PDF is a real PDF** — text, green and grey rules and all are drawn as
+    PDF objects rather than a screenshot of the page, so the file can be
+    searched, selected and edited afterwards, and a page break only ever falls
+    between line items: a row is never cut in half, and the last row moves to
+    the next page together with the Total.
+  - **Action row** — Delete · Duplicate · Mark as Sold · View PDF · Save & new ·
+    Save. Mark as Sold turns the saved quote into a project right from the
+    editor; View PDF saves unsaved edits on the way; Save & new opens a blank
+    quote for the next one.
 - **Active Projects** — sold work with status (Not Started / In Progress /
   Completed), progress, value, hours logged, and due dates.
 - **Project detail** — editable status & progress, **job notes**, and a

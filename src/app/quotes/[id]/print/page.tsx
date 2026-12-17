@@ -20,12 +20,9 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
 
   const company = await getCompanyInfo();
 
-  // Filename for the downloaded PDF — prefer the quote number, fall back to the id.
-  const pdfFileName = `Quote-${quote.quote_number || quote.id}`;
-
   return (
     <div className="min-h-screen bg-neutral-100">
-      <PrintToolbar editHref={`/quotes/${quote.id}/edit`} fileName={pdfFileName} />
+      <PrintToolbar quote={quote} company={company} editHref={`/quotes/${quote.id}/edit`} />
       <QuoteDocument quote={quote} company={company} />
     </div>
   );

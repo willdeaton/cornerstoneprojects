@@ -43,6 +43,11 @@ export interface Quote {
   prepared_by: string | null;
   /** Internal-only notes — never shown on the customer PDF. */
   internal_notes: string | null;
+  /**
+   * What the price does not cover, as rich text. Printed in bold as
+   * "Exclusions:" directly under the last line item; null prints nothing.
+   */
+  exclusions: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -125,6 +130,7 @@ export interface QuoteDocInput {
   notes: string | null;
   prepared_by: string | null;
   internal_notes: string | null;
+  exclusions: string | null;
   items: LineItemInput[];
 }
 

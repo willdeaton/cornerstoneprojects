@@ -90,6 +90,11 @@ body {
   .btn-danger {
     @apply btn border border-red-200 bg-white text-red-600 hover:border-red-300 hover:bg-red-50;
   }
+  /* A destructive action sitting in a row of ordinary buttons: a soft red fill
+     marks it out without the weight of a filled primary. */
+  .btn-danger-soft {
+    @apply btn bg-red-100 text-red-700 hover:bg-red-200;
+  }
   /* Low-emphasis action that sits inside dense UI (table rows, card footers). */
   .btn-ghost {
     @apply btn bg-transparent text-brand-gray hover:bg-black/[0.04] hover:text-brand-ink;

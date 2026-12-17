@@ -23,7 +23,8 @@ paid**. Around that spine sit time tracking, payroll approval, a customer/price
 catalog, and a data export.
 
 - **Stack**: Next.js 15, React 19, Tailwind, `pg`, Recharts (dashboard charts),
-  SheetJS (`xlsx`) + JSZip + html2pdf (backup export & quote PDFs), bcryptjs.
+  SheetJS (`xlsx`) + JSZip (backup export), @react-pdf/renderer (quote PDFs),
+  html2pdf (timesheet PDFs), bcryptjs.
 - **No ORM, no API layer for the UI.** Server Components read the database
   directly through `src/lib/data.ts` / `src/lib/schedule-data.ts`; mutations go
   through **Server Actions** in `src/app/actions/*.ts`. The handful of route
@@ -93,7 +94,7 @@ The prospective pipeline, tabbed Open / Sold / Lost / All.
 A quote row is both a **pipeline record** and, optionally, a **full
 customer-facing document**. `quotes` carries the header (customer, contact,
 addresses, issue date, valid-until, terms, prepared by, internal notes,
-markup rate) and `quote_line_items` carries three *kinds* of row:
+exclusions, markup rate) and `quote_line_items` carries three *kinds* of row:
 
 - `display` — customer-facing lines, printed on the PDF, priced from `amount`.
 - `pricing` — the internal cost worksheet, priced from `qty × unit_price`, never
@@ -108,9 +109,31 @@ into the price book on save. Money math lives in `src/lib/quote-math.ts` — mar
 is **per line**, rounded to cents so the printed total always equals the sum of
 the printed lines. There is no tax.
 
-**`/quotes/[id]/print`** renders the customer PDF (company info and logo come
-from Settings). Quote files can be attached for internal reference only, and are
-never printed.
+**Exclusions** — what the price does *not* cover — are rich text on the quote
+(`quotes.exclusions`, the same bold/underline/bullets allowlist as a line item),
+edited directly under the line items in the builder and printed in bold as
+**Exclusions:** directly under the last line item (after the pricing options on
+an options-only quote). Blank prints nothing.
+
+**`/quotes/[id]/print`** shows the customer document on screen
+(`QuoteDocument.tsx`; company info and logo come from Settings) and its
+**Download PDF** draws the same document as a real PDF through
+@react-pdf/renderer (`QuotePdf.tsx`, from the same `computeQuoteView`): text is
+text and the green and grey rules are vector lines, so the file can be selected,
+searched and edited afterwards, and a page break can only fall between line
+items — each row is unbreakable, and the last row travels with the Total. It
+used to be a screenshot of the page sliced into letter-sized pieces, which cut
+lines of text in half at page breaks. The backup export renders its quote PDFs
+through the same function. Rich text reaches the PDF through
+`src/lib/richtext-blocks.ts`, which parses the sanitized HTML into paragraphs,
+lists and styled runs. Quote files can be attached for internal reference only,
+and are never printed.
+
+The builder's action row is **Delete · Duplicate · Mark as Sold · View PDF ·
+Save & new · Save**. Mark as Sold runs the same conversion as the list's menu
+(celebration first, then the redirect to the new job) and is only live on a
+saved, undecided quote; View PDF saves unsaved edits on the way; Save & new
+lands on a blank builder, keyed by the quote just saved so it remounts empty.
 
 **The hand-off**: marking a quote **Sold** calls `convertQuoteToProject()` — one
 transaction that inserts a `projects` row (carrying quote number, customer,
@@ -467,8 +490,8 @@ total, rate and gross pay when a rate is set, paid-vs-unpaid with the check
 number, the approval, and employee/supervisor sign-off lines. `weekStart` can be
 any date inside the week — it's normalized to that week's Monday, so the review
 table's week key passes straight through. Same admin/manager gate as the review
-page (the sheet carries pay rates), and the same browser-print / html2pdf
-toolbar as the quote document.
+page (the sheet carries pay rates), with a browser-print / html2pdf toolbar
+(the quote document's Download PDF is a vector PDF instead; see Quotes).
 
 **Weekly approval** is one of the app's two scheduled jobs (the other is the
 daily digest pair, under [Email](#email)). Every user has a
