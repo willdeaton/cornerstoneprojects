@@ -4,12 +4,14 @@ import {
   getEmailSettings,
   newProjectRecipients,
   completionRecipients,
+  monthlyBackupRecipients,
   type Recipient,
 } from './settings';
 import {
   buildTestEmail,
   buildSoldWorkDigestEmail,
   buildCompletedJobsDigestEmail,
+  buildMonthlyBackupEmail,
   buildPasswordResetEmail,
   buildWelcomeEmail,
   buildScheduleEmail,
@@ -39,8 +41,9 @@ import {
   today as todayISO,
 } from '../schedule-math';
 import { issueApprovalToken } from '../time-approval-tokens';
-import { payrollTimeZone } from '../payroll-week';
+import { payrollTimeZone, type MonthRange } from '../payroll-week';
 import { appOrigin } from '../app-origin';
+import { buildBackupZip } from '../backup-zip';
 
 /*
  * Every send path follows the same shape (section 5 of the design):
@@ -540,6 +543,96 @@ export async function sendWeeklyApprovalEmails(weekStart: string): Promise<SendR
     // Best-effort: the scheduler must never crash over an email problem.
     console.error('[email] weekly-approval failed:', err);
     return { status: 'error', count: 0, attempted: 0, reason: (err as Error).message };
+  }
+}
+
+/* ------------------------------------------------ Scheduled: monthly backup */
+
+export interface SendBackupResult extends SendResult {
+  /** True when the ZIP went out as an attachment rather than a link. */
+  attached: boolean;
+  /** The zip's size in MB, once it was built. */
+  sizeMb?: number;
+}
+
+/** Largest zip (raw bytes) that still goes out as an attachment. */
+function attachmentLimitBytes(): number {
+  // SendGrid caps the whole message at 30 MB, and base64 inflates an attachment
+  // by a third — so 20 MB raw is the most that reliably fits.
+  const raw = Number(process.env.BACKUP_EMAIL_MAX_MB);
+  const mb = Number.isFinite(raw) && raw > 0 && raw <= 20 ? raw : 20;
+  return Math.floor(mb * 1024 * 1024);
+}
+
+/**
+ * SCHEDULED (once a month), best-effort. Builds the backup ZIP for a month and
+ * sends it to everyone carrying the monthly-backup subscription. One email per
+ * recipient, the zip attached when it fits the provider's limit and linked
+ * (to the same month under Settings → Backup) when it doesn't.
+ *
+ * Recipients and configuration are checked BEFORE the zip is built: a month
+ * with nobody subscribed costs nothing. Returns 'skipped' (not 'error') for
+ * those cases, so the scheduler settles the month instead of retrying it.
+ * Never throws.
+ */
+export async function sendMonthlyBackupEmail(month: MonthRange): Promise<SendBackupResult> {
+  try {
+    const loaded = await loadConfigOrReason();
+    if (!loaded.ok) {
+      console.warn(`[email] monthly backup not sent: ${loaded.reason}`);
+      return { status: 'skipped', count: 0, attempted: 0, attached: false, reason: loaded.reason };
+    }
+    const recipients = await monthlyBackupRecipients();
+    if (recipients.length === 0) {
+      return {
+        status: 'skipped',
+        count: 0,
+        attempted: 0,
+        attached: false,
+        reason: 'No subscribed recipients.',
+      };
+    }
+
+    const built = await buildBackupZip(month.from, month.to);
+    const sizeMb = built.zip.length / (1024 * 1024);
+    const attached = built.zip.length <= attachmentLimitBytes();
+    const origin = await originForLinks();
+    const backupUrl = `${origin}/settings/backup?from=${month.from}&to=${month.to}`;
+    const attachments = attached
+      ? [{ filename: built.fileName, content: built.zip.toString('base64'), type: 'application/zip' }]
+      : undefined;
+
+    let sent = 0;
+    for (const r of recipients) {
+      try {
+        const { subject, html } = buildMonthlyBackupEmail(
+          r,
+          month.label,
+          built.summary,
+          attached ? { attached, fileName: built.fileName, sizeMb } : { attached, sizeMb },
+          backupUrl
+        );
+        await sendEmail(loaded.cfg, r.email, subject, html, attachments);
+        sent++;
+      } catch (err) {
+        console.error(`[email] monthly backup to ${r.email} failed:`, err);
+      }
+    }
+    if (sent === 0) {
+      return {
+        status: 'error',
+        count: 0,
+        attempted: recipients.length,
+        attached,
+        sizeMb,
+        reason: 'Every monthly backup email failed to send; see server logs.',
+      };
+    }
+    return { status: 'sent', count: sent, attempted: recipients.length, attached, sizeMb };
+  } catch (err) {
+    // Best-effort: the scheduler must never crash over an email problem.
+    console.error('[email] monthly backup failed:', err);
+    return { status: 'error', count: 0, attempted: 0, attached: false, reason: (err as Error).message };
   }
 }
 

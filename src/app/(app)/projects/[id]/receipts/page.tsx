@@ -1,25 +1,10 @@
-import { listProjectReceipts } from '@/lib/data';
-import { loadProject, requireJobBiller } from '../job';
-import { ProjectReceipts } from '../ProjectReceipts';
-
-export const dynamic = 'force-dynamic';
+import { redirect } from 'next/navigation';
 
 /**
- * What this job cost — the receipts against it.
- *
- * Gated with requireJobBiller, the same line the Billing tab draws: what a job
- * cost is the other half of what it was sold for. Hiding the tab's link is not
- * access control, so this re-checks for itself.
+ * Receipts sit with the notes and files now — the paperwork that came with the
+ * job, on one tab. The route stays as a redirect so older links still land.
  */
-export default async function ProjectReceiptsPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id: idParam } = await params;
-  const project = await loadProject(idParam);
-  await requireJobBiller(project.id);
-  const receipts = await listProjectReceipts(project.id);
-
-  return <ProjectReceipts projectId={project.id} receipts={receipts} />;
+export default async function Redirect({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  redirect(`/projects/${id}/notes`);
 }

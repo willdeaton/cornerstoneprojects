@@ -1,4 +1,4 @@
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import { CompanyInfo } from './CompanyInfo';
 import { LogoSettings } from './LogoSettings';
 import { QuoteDefaults } from './QuoteDefaults';
@@ -6,7 +6,7 @@ import { QuoteDefaults } from './QuoteDefaults';
 export const dynamic = 'force-dynamic';
 
 export default async function CompanySettingsPage() {
-  const branding = await getBranding();
+  const branding = await getBrandingUrls();
   return (
     <div className="max-w-2xl space-y-6">
       <div className="card p-6">

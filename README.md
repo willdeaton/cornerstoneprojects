@@ -24,94 +24,47 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
     PDF) live under the quote's Internal Notes & Documents card. Drag them onto
     the drop zone, several at a time, or click to browse — the same uploader a
     project's Files tab uses.
+  - **Change history** — every save that changes a quote is kept as a numbered
+    version: when, who, and a one-line summary of what moved (the total first,
+    then lines added, changed or removed, then the header fields), with the
+    field-by-field detail a click away. Open any version and the quote renders
+    exactly as it was saved then — the same customer document, downloadable as
+    a PDF — so "what did we send them in March?" has an answer. A save that
+    changes nothing writes nothing. Quotes older than the history get a
+    baseline version of how they stood when tracking began.
+  - **Marking a quote sold asks about the PO** — before the job exists, a
+    dialog asks whether a purchase order came with the award. **PO received**
+    takes the number (and optionally the amount it authorizes and the date);
+    **Awaiting PO** flags the job on the billing desk until the number is
+    recorded; **No PO** is for a customer who doesn't issue them, and asks
+    who to bill — a contact picked from the customer's list, added to it on
+    the spot, or typed in when the customer isn't on the books. The answer is
+    written with the job in the same transaction. Marking several sold at once
+    asks the question for each in turn, and cancelling part-way sells none.
 - **Active Projects** — sold work with status (Not Started / In Progress /
   Completed), progress, value, hours logged, and due dates.
-- **Project detail** — editable status & progress, **job notes**, and a
-  per-job **time clock**. It is tabbed: Overview, Schedule, Billing, Time,
-  **Notes & Files** — what was said about the job and the paperwork that came
-  with it, since they are looked at in the same visit — and Receipts.
+- **Project detail** — two tabs. **Overview** is the job top to bottom: a
+  one-line status & progress control, the schedule (phases, publishing, the
+  hard finish date), the billing card (admins and managers), and time worked
+  with the entries a click away. **Notes, Files & Receipts** is the paperwork:
+  internal notes, crew notes, attachments and — for admins and managers — the
+  receipts. The older per-tab URLs still redirect to the right place.
   - **Completing a job completes its schedule** — marking a job **Completed**
     marks every phase on its schedule complete with it, and tells every open
-    Schedule and TV board to re-read. A finished job whose phases still read
-    "in progress" says two different things about the same week, and it is the
-    schedule that the crew, the status board and the history all read. Only
-    ever forwards: reopening a job leaves its phases where they are, since
-    which phase is actually back in progress isn't something the job's status
-    can answer.
-- **Billing** — the desk between "the work is finished" and "the money is in",
-  and a page that stands on its own: **opening a job's row bills it right
-  there** — its invoice ledger, its stage decisions, all of it inline — so a
-  pass down the queue never leaves the page. Marking a job **Completed** stamps
-  its completion and puts it on the billing queue; from there it moves itself
-  along as the invoices are ticked **Sent** and **Paid**.
-  - **The customer's PO, recorded before the billing** — a PO normally arrives
-    with the award, weeks before the first invoice, and a job whose PO was never
-    written down anywhere is a job that gets billed and then bounced. So it is
-    recorded against the **job** — number, what it authorizes, the day it came in
-    — from the Purchase Order card on the job's Billing tab or inline on the
-    billing desk, and every invoice raised afterwards starts out billed against
-    it. A finished job with nothing on file is flagged on the desk before anybody
-    raises an invoice, and a job invoiced past what its PO authorizes says so.
-    A job billed across two POs still overrides it per invoice — the invoice's
-    own PO is the truth for that invoice, and the job's is the default it starts
-    from.
-  - **One row per invoice**, carrying everything the desk has to answer for:
-    the invoice number, the customer's **PO number**, the **amount billed**,
-    the **date it was sent**, whether it has been paid, and the **invoice PDF**
-    that went out. Ticking Sent fills in today's date; typing a date is the
-    other way of saying it went out. The PDF lives behind the billing gate
-    rather than in the job's Files tab — an invoice is A/R paperwork.
-  - **Mark billed / mark paid, with no invoicing details** — plenty of work is
-    invoiced and collected outside this app, and a queue that demands an invoice
-    number and a send date before a finished job can leave it is a queue people
-    stop updating. One click marks every invoice on the job sent, or sent and
-    paid; a job with nothing raised against it gets one invoice for its contract
-    value, with no number and no PDF, billed against the job's PO if one is on
-    file. It writes an ordinary invoice row
-    rather than a special "billed anyway" flag, so every figure and every stage
-    follows from it exactly as if it had been typed — and the ledger is where it
-    gets a number later, or gets undone.
-  - **Left to bill** — the contract value less what has actually gone out,
-    shown on the invoice card as you type, on the job's billing card, and per
-    job and desk-wide on the Billing page. An invoice raised but not yet sent
-    still counts as left to bill, which is the honest reading.
-  - **The stage is derived, never stored** — it falls out of the job's status
-    and its invoice rows, so there is no second thing to keep in step. Tick an
-    invoice Paid on the project and the job leaves the outstanding queue by
-    itself. The stages are **Ready to Bill** (finished, nothing sent) →
-    **Invoiced** (out, money still owed) → **Paid**, plus **On Hold** and
-    **Closed**.
-  - **Aging** — a job is aged from when it was *completed*, not from the end
-    date somebody typed for the work. Billing that hasn't gone out is chased in
-    days (7 to watch, 14 is late); an invoice that's out is measured against
-    normal net-30 terms (30 / 45). Late jobs ring their badge and are counted
-    under **Needs Chasing**.
-  - **Contract vs. invoiced** — the queue calls out a job billed short of its
-    contract value, one billed *over* it (worth checking for a change order),
-    and money sitting on an invoice that was raised but never sent.
-  - **Change orders** — what a sold job is worth *does* move: extra scope, a
-    line deleted, a negotiated credit. Moving it is a deliberate act with a
-    required reason and an optional CO number, logged as history, so a job
-    answers "why is this worth more than we sold it for?" and the over-billed
-    warning above has something to check against. The job shows **sold at** next
-    to what it is worth now, and admins and managers are the only ones who can
-    move it. A job whose billing has settled — every invoice paid, or signed off
-    the desk — is locked: untick Paid, or reopen the billing, and then record the
-    change.
-  - **On Hold** — a job that shouldn't be chased (retainage, a dispute, a
-    customer waiting on paperwork) is parked with a reason, and stops being
-    counted late. The reason is required — the point of a hold is that the next
-    person through the queue knows why nobody is on it.
-  - **Close Out** — signing a job off the billing desk is a deliberate act, not
-    something the invoices imply: a fully paid job still wants a final look, and
-    a no-charge job closes with nothing raised at all. Closing is allowed with a
-    balance outstanding (a write-off has to be able to leave the queue) and the
-    page says so rather than blocking it.
-  - Admins and managers only — what every customer owes is not an employee's view,
-    which is the same line Settings draws. The desk and the job's Billing tab
-    render the same components against the same actions, so billing reads and
-    behaves identically whichever way you came at it; the job page is still
-    there for everything that isn't billing.
+    Schedule and TV board to re-read. Only ever forwards: reopening a job
+    leaves its phases where they are.
+  - **The way back** — a job opened from Billing, Schedule or Quotes carries
+    where it came from, so "← Back" returns to that page with its tab, filters
+    and scroll as they were, instead of to the Projects list.
+- **Billing** — the list of finished jobs with billing still to go out, and the
+  means to send it from the row. Opening a job's row shows its PO (to record if
+  it is missing) and its invoice ledger (to add the invoice and the date it was
+  sent); **Proposal** on any row slides the quote's line items in from the side
+  to write the invoice from. A job stays on the list until everything it is
+  worth has gone out, then leaves on its own; jobs parked with a reason sit on
+  the **On Hold** tab. Marking a job **Completed** is what puts it on the list,
+  and `/billing?job=<id>` lands on a job's row already open. Payment is tracked
+  on the job's own billing card.
 - **Schedule** — scheduling is two steps, in two views over the same data.
   **Job Timeline** plans the *work*: each job is a set of phases carrying a
   duration in working days, who does it — our own crew as a headcount, or a
@@ -318,9 +271,19 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
 - **Time Clock** — crew clock in/out of jobs, a live timer, weekly hours, "my
   recent time," and a live "on the clock now" panel.
 - **Users & Auth** — email/password login, sign out, and user management
-  (add users, set roles, reset passwords, deactivate). Roles: **admin**,
+  (add users, set roles, reset passwords, deactivate). A session left alone
+  for **20 minutes** is signed out automatically; a dialog asks "Are you still
+  there?" for the last minute, and one click keeps you in. Working in any tab
+  of the app counts, and the server ends an idle session on its own, so a
+  browser that was simply closed is covered too. (The `/tv` wall board keeps
+  its own session alive while it is on screen.) Roles: **admin**,
   **manager**, **employee** — an employee gets the time clock and their own
-  schedule, nothing else. User management lives under **Settings → Users**.
+  schedule, nothing else. User management lives under **Settings → Users**:
+  a list of everyone, and **one page per user** that opens from their row and
+  holds everything about them — name and login email, role, access, who they
+  report to and who reports to them, hourly rate, scheduling, email addresses
+  and subscriptions, their recent time, and their slice of the activity log —
+  with each change made right where the fact is shown.
   Being scheduled is its own switch there — **Remove from scheduling** keeps
   somebody out of the crew week entirely (an estimator, an office manager,
   anyone who clocks in but isn't crew) without touching their access or their
@@ -334,8 +297,22 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
 - **Settings** (admins & managers) — a tabbed area with **Company** (name,
   address, phone, email, and website shown on customer-facing quote PDFs),
   **Customers**, **Email** (sender identity for automated notifications), and
-  **Users**. A customer carries its address, its contacts, and a unique
-  three-letter **abbreviation** — the code new quotes are numbered from.
+  **Users**.
+- **Customers** — one list of everyone on the books, and one page per customer.
+  The list reads like a register: abbreviation, main contact, city and state,
+  **region**, the last job finished and the last estimate raised (each with its
+  quote number), how many contacts and estimates, and whether the customer is
+  active. Region chips across the top count the list and filter it; the
+  default view is active customers only, since inactive ones stay listed and
+  searchable rather than deleted. Clicking a row opens the customer's card:
+  the **company** (name, a **residential** tick, the three-letter
+  **abbreviation** new quotes are numbered from, region, street / city / state
+  / zip, status, notes), **billing** (a billing address and a site address when
+  either differs from the street address — quotes use the billing one, the
+  schedule drives to the site one — plus terms, tax code and an out-of-town
+  flag), and the **contacts**, one of whom is the **main** contact the list
+  shows. A residential customer is always coded `RES` and always sits in the
+  Core region; every other abbreviation is unique to its customer.
 
 ## Getting started
 
@@ -351,17 +328,72 @@ Open http://localhost:3000. The tables are created and **seeded on first run**.
 If `DATABASE_URL` is unset, the app falls back to
 `postgresql://postgres:postgres@localhost:5432/cornerstone` for local dev.
 Connections to non-local hosts use SSL automatically (set `PGSSL=false` to
-disable, or `PGSSL=true` to force it).
+disable, or `PGSSL=true` to force it); see **Security** below for verifying
+the server's certificate.
 
-### Default logins (change these!)
+### Admin login (staging / production)
 
-| Role     | Email                    | Password         |
-| -------- | ------------------------ | ---------------- |
-| Admin    | wdeaton@dlomgroup.com    | `cornerstone2026`|
-| Employee | mike@dlomgroup.com       | `welcome123`     |
-| Employee | dave@dlomgroup.com       | `welcome123`     |
+Set the admin account on the app service with environment variables (see
+`.env.example`):
 
-Sign in as the admin, go to **Users**, and reset these passwords right away.
+| Variable         | Required | Meaning                                                   |
+| ---------------- | -------- | --------------------------------------------------------- |
+| `ADMIN_EMAIL`    | yes      | Login email (the username on the sign-in screen)          |
+| `ADMIN_PASSWORD` | yes      | Login password: 12+ characters, nothing common            |
+| `ADMIN_NAME`     | no       | Display name for the account (default `Administrator`)    |
+| `ADMIN_RESET`    | no       | `true` for one boot: force the account back to this password and the admin role (ends its sessions). Unset it afterwards. |
+
+The account is created the first time the app boots against a database that
+doesn't have it. After that it is left alone: change the password in the app
+(or by the emailed reset link), and the change sticks. `ADMIN_RESET=true` is
+the recovery path for the day the only admin is locked out.
+
+### Default logins (local dev only)
+
+Outside production, an empty database gets the demo data and these logins
+(`SEED_DEMO_DATA=false` turns that off). In production the demo set is never
+seeded unless `SEED_DEMO_DATA=true`; a fresh production database holds exactly
+one account, the admin from the variables above.
+
+| Role     | Email                    | Password               |
+| -------- | ------------------------ | ---------------------- |
+| Admin    | wdeaton@dlomgroup.com    | `cornerstone-dev-2026` |
+| Employee | mike@dlomgroup.com       | `welcome-dev-2026`     |
+| Employee | dave@dlomgroup.com       | `welcome-dev-2026`     |
+
+Used only when `ADMIN_EMAIL` / `ADMIN_PASSWORD` are not set at first run.
+
+### Security
+
+- **Passwords** are 12+ characters, and the app refuses the common ones and
+  anything built from the account's email. Every place a password is set
+  applies the same rule.
+- **Sign-in is rate limited**: 8 failed attempts lock an account for 15
+  minutes, and one address gets 40 attempts in that time. "Forgot password"
+  sends at most 3 emails an hour per address, and always looks the same from
+  outside, so it can't be used to find out which emails are registered.
+- **Idle sessions** end after 20 minutes (see Users & Auth above), and **Sign
+  out of all devices** in the sidebar ends every session an account has.
+- **Admin accounts are admins' alone to touch.** A manager can add and manage
+  employees and other managers, but cannot create an admin, reset an admin's
+  password, or change, deactivate or delete an admin account.
+- **Uploads are typed from their bytes**, not from the browser's claim. Only
+  PDFs, photos, Office documents, CSV and text are kept, and only images and
+  PDFs are ever shown in the page; everything else downloads. Files are served
+  with `nosniff` and a sandboxing policy.
+- **Security headers** on every response: a Content Security Policy that keeps
+  scripts, connections and frames to this origin, `X-Frame-Options: DENY`,
+  `Referrer-Policy`, `Permissions-Policy`, and HSTS in production.
+- **Activity log** under **Settings → Activity Log**: sign-ins, failed
+  attempts, lockouts, password resets and every change to an account, with the
+  address it came from.
+- **Database TLS** is encrypted to any non-local host; give the app the CA
+  (`PGSSL_CA` or `PGSSLROOTCERT`) or set `PGSSL_VERIFY=true` for a publicly
+  issued certificate and the server is verified too. Until then the log says
+  so at boot. See `.env.example`.
+- **No secrets in the database.** The email provider key is read from
+  `SENDGRID_API_KEY`; the old SMTP password column is wiped and no longer
+  written.
 
 ## Production
 
@@ -381,7 +413,8 @@ is needed. Railway auto-detects the `Dockerfile` and uses it; the app listens on
 `$PORT` automatically.
 
 **Set `DATABASE_URL`** to your Postgres connection string (Railway → add a
-PostgreSQL plugin, then reference its `DATABASE_URL` on the app service). The
+PostgreSQL plugin, then reference its `DATABASE_URL` on the app service), and
+**`ADMIN_EMAIL` / `ADMIN_PASSWORD`** for the admin login (see above). The
 schema is created and seeded automatically on first connection, and the data
 lives in Postgres, so it survives redeploys with no volume to manage. Serverless
 platforms (e.g. Vercel) work too, as long as `DATABASE_URL` points at a hosted
@@ -428,6 +461,21 @@ sold-work / completed-jobs digests) is built in.
   Queueing is best-effort: it never blocks the underlying action, and a job
   deleted (or a completed job reopened) before the digest runs is dropped from
   it. Send a test message with `POST /api/test-email`.
+- **Monthly backup** is the third subscription email. When a month closes, the
+  backup covering it — the same `data.xlsx`, invoice PDFs and project files that
+  **Settings → Backup** downloads — goes out as a ZIP to everyone with the
+  *Monthly backup* box ticked on the Users page. It sends on the **first
+  morning of the new month** (from **06:00** in the payroll timezone; set
+  **`BACKUP_SEND_HOUR`** to move it), with a catch-up window through the 7th so
+  a server that was down on the 1st still sends the month. A settings-table
+  run-lock keyed by the month means it goes out once, whatever the server does.
+
+  The ZIP is attached when it fits the provider's message limit (up to 20 MB
+  raw; **`BACKUP_EMAIL_MAX_MB`** lowers that) and otherwise the email links to
+  **Settings → Backup** with that month preset. The quote PDFs are only in the
+  browser export, since they are rendered from the print layout in the browser;
+  every quote and line item is still in the workbook. Admins can send last
+  month's backup again at any time from **Settings → Email Settings**.
 
 Email body/HTML content is authored in `src/lib/email/templates.ts`.
 

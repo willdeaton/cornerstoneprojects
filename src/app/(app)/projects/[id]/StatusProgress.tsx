@@ -12,6 +12,11 @@ const STATUSES: { key: ProjectStatus; label: string }[] = [
   { key: 'completed', label: 'Completed' },
 ];
 
+/**
+ * Status and progress on one line: the three statuses as a segmented control,
+ * the percent beside them with its bar. Both save on their own — there is no
+ * form here to submit.
+ */
 export function StatusProgress({
   id,
   status,
@@ -47,62 +52,50 @@ export function StatusProgress({
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <p className="label">Status</p>
-        <div className="flex flex-wrap gap-2">
-          {STATUSES.map((s) => (
-            <button
-              key={s.key}
-              disabled={pending}
-              onClick={() => changeStatus(s.key)}
-              // Completing a job completes its schedule with it, which is a big
-              // enough thing to happen to say before it does.
-              title={
-                s.key === 'completed'
-                  ? 'Marks the job complete and every phase on its schedule with it'
-                  : undefined
-              }
-              className={`rounded-lg border px-3 py-2 text-sm font-medium transition disabled:opacity-60 ${
-                status === s.key
-                  ? 'border-brand-green bg-brand-green text-brand-ink'
-                  : 'border-black/10 bg-white text-brand-gray hover:bg-black/5'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
+      <div className="segmented" role="group" aria-label="Job status">
+        {STATUSES.map((s) => (
+          <button
+            key={s.key}
+            type="button"
+            disabled={pending}
+            onClick={() => changeStatus(s.key)}
+            // Completing a job completes its schedule with it, which is a big
+            // enough thing to happen to say before it does.
+            title={
+              s.key === 'completed'
+                ? 'Marks the job complete and every phase on its schedule with it'
+                : undefined
+            }
+            className={`segment ${status === s.key ? 'segment-on' : ''}`}
+          >
+            {s.label}
+          </button>
+        ))}
       </div>
 
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <p className="label mb-0">Progress</p>
-          <span className="text-sm font-semibold text-brand-ink">{localProgress}%</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            value={localProgress}
-            disabled={pending}
-            onChange={(e) => setLocalProgress(clamp(Number(e.target.value)))}
-            onBlur={(e) => commitProgress(Number(e.target.value))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                commitProgress(Number((e.target as HTMLInputElement).value));
-                (e.target as HTMLInputElement).blur();
-              }
-            }}
-            className="input w-24"
-            aria-label="Percent of job complete"
-          />
-          <span className="text-sm text-brand-gray">% complete</span>
-        </div>
-        <div className="mt-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={1}
+          value={localProgress}
+          disabled={pending}
+          onChange={(e) => setLocalProgress(clamp(Number(e.target.value)))}
+          onBlur={(e) => commitProgress(Number(e.target.value))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitProgress(Number((e.target as HTMLInputElement).value));
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          className="input w-20 py-1.5"
+          aria-label="Percent of job complete"
+        />
+        <span className="text-sm text-brand-gray">%</span>
+        <div className="min-w-[6rem] flex-1">
           <ProgressBar value={localProgress} />
         </div>
       </div>

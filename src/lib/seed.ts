@@ -1,6 +1,20 @@
 import 'server-only';
 import type { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
+import { adminAccountFromEnv } from './admin-account';
+
+/**
+ * Whether the demo data (and its demo logins) should go into an empty
+ * database. Yes in development, unless SEED_DEMO_DATA=false; in production
+ * only when SEED_DEMO_DATA=true says so. A production database that starts
+ * empty gets exactly one account: the admin from ADMIN_EMAIL / ADMIN_PASSWORD
+ * (see admin-account.ts), and nothing with a password anyone could look up.
+ */
+export function demoSeedWanted(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.SEED_DEMO_DATA === 'true') return true;
+  if (env.SEED_DEMO_DATA === 'false') return false;
+  return env.NODE_ENV !== 'production';
+}
 
 /**
  * Seed the database on first run only (when there are no users).
@@ -9,6 +23,16 @@ import bcrypt from 'bcryptjs';
 export async function ensureSeed(pool: Pool) {
   const { rows } = await pool.query('SELECT COUNT(*) AS n FROM users');
   if ((rows[0].n as number) > 0) return;
+
+  if (!demoSeedWanted()) {
+    if (!adminAccountFromEnv()) {
+      console.warn(
+        '[seed] The database has no users and no demo data is seeded in production. ' +
+          'Set ADMIN_EMAIL and ADMIN_PASSWORD so an admin account is created, or SEED_DEMO_DATA=true for the demo set.'
+      );
+    }
+    return;
+  }
 
   const hash = (p: string) => bcrypt.hashSync(p, 10);
 
@@ -29,9 +53,17 @@ export async function ensureSeed(pool: Pool) {
       ).rows[0].id as number;
 
     // ---- Users ------------------------------------------------------------
-    const adminId = await insertUser('Will Deaton', 'wdeaton@dlomgroup.com', 'cornerstone2026', 'admin');
-    const mikeId = await insertUser('Mike Johnson', 'mike@dlomgroup.com', 'welcome123', 'employee');
-    const daveId = await insertUser('Dave Smith', 'dave@dlomgroup.com', 'welcome123', 'employee');
+    // The admin comes from ADMIN_EMAIL / ADMIN_PASSWORD / ADMIN_NAME when set
+    // (see admin-account.ts); the hard-coded login below is the local-dev
+    // fallback only.
+    const admin = adminAccountFromEnv() ?? {
+      name: 'Will Deaton',
+      email: 'wdeaton@dlomgroup.com',
+      password: 'cornerstone-dev-2026',
+    };
+    const adminId = await insertUser(admin.name, admin.email, admin.password, 'admin');
+    const mikeId = await insertUser('Mike Johnson', 'mike@dlomgroup.com', 'welcome-dev-2026', 'employee');
+    const daveId = await insertUser('Dave Smith', 'dave@dlomgroup.com', 'welcome-dev-2026', 'employee');
 
     // ---- Open quotes (pipeline) — matches "Pipeline by Customer/Category" -
     const weekOf = daysAgo(3);
@@ -146,7 +178,7 @@ export async function ensureSeed(pool: Pool) {
         'INSERT INTO notes (project_id, user_id, author_name, body, created_at) VALUES ($1,$2,$3,$4,$5)',
         [pid, uid, author, body, at]
       );
-    await insertNote(corbin, adminId, 'Will Deaton', 'Demo delayed one day — waiting on tile delivery from supplier.', isoTime(new Date(Date.now() - 4 * 864e5)));
+    await insertNote(corbin, adminId, admin.name, 'Demo delayed one day — waiting on tile delivery from supplier.', isoTime(new Date(Date.now() - 4 * 864e5)));
     await insertNote(corbin, mikeId, 'Mike Johnson', 'Framing and plumbing rough-in complete. Starting tile Thursday.', isoTime(new Date(Date.now() - 2 * 864e5)));
     await insertNote(bluegrass, daveId, 'Dave Smith', 'Furniture moved and subfloor prepped in the east lobby.', isoTime(new Date(Date.now() - 1 * 864e5)));
 

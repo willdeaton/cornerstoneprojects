@@ -1,4 +1,4 @@
-import type { Project, ProjectInvoice } from './types';
+import type { Project, ProjectInvoice, PurchaseOrderStatus } from './types';
 
 /**
  * The billing pipeline — where a job stands between "the work is finished" and
@@ -260,11 +260,40 @@ export function billingVariance(s: BillingSummary): 'short' | 'over' | null {
  * The purchase-order fields of a job, so callers can pass a partial row — the
  * billing desk holds whole projects, the PO card holds only these three.
  */
-export type JobPurchaseOrder = Pick<Project, 'po_number' | 'po_amount' | 'po_date'>;
+export type JobPurchaseOrder = Pick<
+  Project,
+  | 'po_number'
+  | 'po_amount'
+  | 'po_date'
+  | 'po_status'
+  | 'billing_contact_id'
+  | 'billing_contact_name'
+  | 'billing_contact_email'
+  | 'billing_contact_phone'
+>;
 
 /** Whether a PO has actually been recorded. A number is what makes it one. */
-export function hasPurchaseOrder(po: JobPurchaseOrder): boolean {
+export function hasPurchaseOrder(po: Pick<JobPurchaseOrder, 'po_number'>): boolean {
   return !!po.po_number && po.po_number.trim() !== '';
+}
+
+/**
+ * Where the job stands on its PO, read off the row: a number on file is
+ * received whatever the status column says; otherwise the answer given at the
+ * sale, or null for a job nobody has answered for.
+ */
+export function purchaseOrderStatus(
+  po: Pick<JobPurchaseOrder, 'po_number' | 'po_status'>
+): PurchaseOrderStatus | null {
+  if (hasPurchaseOrder(po)) return 'received';
+  return po.po_status === 'awaiting' || po.po_status === 'none' ? po.po_status : null;
+}
+
+/** A job that bills to a named contact instead of against a PO. */
+export function billsWithoutPurchaseOrder(
+  po: Pick<JobPurchaseOrder, 'po_number' | 'po_status'>
+): boolean {
+  return purchaseOrderStatus(po) === 'none';
 }
 
 /**
@@ -274,9 +303,17 @@ export function hasPurchaseOrder(po: JobPurchaseOrder): boolean {
  * so this is the one billing question that is worth asking about a job nobody
  * has raised anything for yet. Once something has gone out the question is
  * moot — the invoice carries its own PO, and asking again would be noise.
+ *
+ * A job the customer said needs no PO is not waiting on one: it bills to the
+ * contact recorded on it, and flagging it would train people to ignore the
+ * flag on the jobs that really are stuck.
  */
-export function awaitingPurchaseOrder(stage: BillingStage, po: JobPurchaseOrder): boolean {
-  if (hasPurchaseOrder(po)) return false;
+export function awaitingPurchaseOrder(
+  stage: BillingStage,
+  po: Pick<JobPurchaseOrder, 'po_number' | 'po_status'>
+): boolean {
+  const status = purchaseOrderStatus(po);
+  if (status === 'received' || status === 'none') return false;
   return stage === 'ready_to_bill' || stage === 'not_ready';
 }
 
@@ -285,7 +322,10 @@ export function awaitingPurchaseOrder(stage: BillingStage, po: JobPurchaseOrder)
  * against the job. NULL when there is no PO, or when it carries no figure of
  * its own — an open PO has nothing to run out of.
  */
-export function poRemaining(po: JobPurchaseOrder, invoiced: number): number | null {
+export function poRemaining(
+  po: Pick<JobPurchaseOrder, 'po_number' | 'po_amount'>,
+  invoiced: number
+): number | null {
   if (!hasPurchaseOrder(po) || po.po_amount == null) return null;
   return po.po_amount - invoiced;
 }
@@ -295,7 +335,10 @@ export function poRemaining(po: JobPurchaseOrder, invoiced: number): number | nu
  * back. Rounded to whole dollars, like the contract variance, so a cent of
  * float drift never reads as a problem.
  */
-export function poOverrun(po: JobPurchaseOrder, invoiced: number): number | null {
+export function poOverrun(
+  po: Pick<JobPurchaseOrder, 'po_number' | 'po_amount'>,
+  invoiced: number
+): number | null {
   const left = poRemaining(po, invoiced);
   if (left == null || Math.round(left) >= 0) return null;
   return -left;

@@ -1,4 +1,4 @@
-import { getBranding } from '@/lib/branding-store';
+import { getBrandingUrls } from '@/lib/branding-store';
 import { validateApprovalToken } from '@/lib/time-approval-tokens';
 import { managerWeekSummary, type ReportWeekSummary } from '@/lib/data';
 import { shortDate } from '@/lib/format';
@@ -95,7 +95,7 @@ export default async function ApproveTimePage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token } = await searchParams;
-  const branding = await getBranding();
+  const branding = await getBrandingUrls();
 
   const parsed = token ? await validateApprovalToken(token) : null;
   const summary = parsed ? await managerWeekSummary(parsed.managerId, parsed.weekStart) : null;
