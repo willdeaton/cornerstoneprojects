@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomBytes } from 'node:crypto';
 import { getDb } from './db';
 import { hashPassword } from './auth';
+import { checkPassword } from './password-policy';
 
 /*
  * Self-service password reset.
@@ -20,9 +21,6 @@ import { hashPassword } from './auth';
 
 /** How long a reset link stays valid. */
 const TOKEN_TTL_MINUTES = 60;
-
-/** Minimum acceptable new-password length (mirrors the user-admin form). */
-export const MIN_PASSWORD_LENGTH = 6;
 
 /** Hash the raw token the same way going in and coming out. */
 function hashToken(token: string): string {
@@ -70,22 +68,25 @@ export async function requestPasswordReset(email: string): Promise<ResetRequest 
 export async function resetPasswordWithToken(
   token: string,
   newPassword: string
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; userId: number; email: string } | { ok: false; error: string }> {
   if (!token) return { ok: false, error: 'This reset link is invalid.' };
-  if (newPassword.length < MIN_PASSWORD_LENGTH) {
-    return { ok: false, error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` };
-  }
 
   const db = await getDb();
   const { rows } = await db.query(
-    `SELECT user_id FROM password_reset_tokens
-      WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`,
+    `SELECT t.user_id, u.email
+       FROM password_reset_tokens t JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()`,
     [hashToken(token)]
   );
-  const row = rows[0] as { user_id: number } | undefined;
+  const row = rows[0] as { user_id: number; email: string } | undefined;
   if (!row) {
     return { ok: false, error: 'This reset link is invalid or has expired.' };
   }
+
+  // Checked against the account's own address, and before the token is
+  // spent: a refused password leaves the link good for another try.
+  const policy = checkPassword(newPassword, row.email);
+  if (!policy.ok) return { ok: false, error: policy.error! };
 
   await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
     hashPassword(newPassword),
@@ -97,5 +98,5 @@ export async function resetPasswordWithToken(
   // Force a fresh login everywhere after a reset.
   await db.query('DELETE FROM sessions WHERE user_id = $1', [row.user_id]);
 
-  return { ok: true };
+  return { ok: true, userId: row.user_id, email: row.email };
 }

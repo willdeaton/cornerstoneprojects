@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
+import { checkPassword } from './password-policy';
 
 /*
  * Admin account from the environment.
@@ -13,9 +14,12 @@ import bcrypt from 'bcryptjs';
  *
  *   - Both ADMIN_EMAIL and ADMIN_PASSWORD must be set; otherwise nothing runs.
  *   - If no user has that email, one is created as an active admin.
- *   - If one exists, its password is reset to ADMIN_PASSWORD, its role is set
- *     to admin and it is reactivated. The env vars are the source of truth, so
- *     changing the password in the UI only lasts until the next restart.
+ *   - If one exists, it is left exactly as it is. The password in the
+ *     environment is for getting in the first time; after that the account
+ *     belongs to whoever holds it, and a password changed in the app stays
+ *     changed. Setting ADMIN_RESET=true for one boot forces the account back
+ *     to the environment's password, the admin role and active, for the day
+ *     the only admin is locked out; unset it again straight after.
  *
  * The login screen signs in by email address, so ADMIN_EMAIL is the username.
  */
@@ -26,7 +30,6 @@ export interface AdminAccountConfig {
   name: string;
 }
 
-const MIN_PASSWORD_LENGTH = 6;
 const DEFAULT_NAME = 'Administrator';
 
 /** Read the admin account from the environment, or null when not configured. */
@@ -43,8 +46,9 @@ export function adminAccountFromEnv(env: NodeJS.ProcessEnv = process.env): Admin
     console.warn('[admin] ADMIN_EMAIL is not a valid email address; admin account not configured.');
     return null;
   }
-  if (password.length < MIN_PASSWORD_LENGTH) {
-    console.warn(`[admin] ADMIN_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters; admin account not configured.`);
+  const policy = checkPassword(password, email);
+  if (!policy.ok) {
+    console.warn(`[admin] ADMIN_PASSWORD refused (${policy.error}); admin account not configured.`);
     return null;
   }
 
@@ -65,11 +69,16 @@ export async function ensureAdminAccount(pool: Pool, config = adminAccountFromEn
   const hash = bcrypt.hashSync(config.password, 10);
 
   if (rows[0]) {
-    await pool.query(
-      `UPDATE users SET password_hash = $1, role = 'admin', active = 1 WHERE id = $2`,
-      [hash, rows[0].id]
-    );
-    console.log(`[admin] updated admin account ${config.email}`);
+    if (process.env.ADMIN_RESET === 'true') {
+      await pool.query(
+        `UPDATE users SET password_hash = $1, role = 'admin', active = 1 WHERE id = $2`,
+        [hash, rows[0].id]
+      );
+      await pool.query('DELETE FROM sessions WHERE user_id = $1', [rows[0].id]);
+      console.warn(
+        `[admin] ADMIN_RESET=true: reset ${config.email} to the environment's password and the admin role. Unset ADMIN_RESET now.`
+      );
+    }
     return;
   }
 

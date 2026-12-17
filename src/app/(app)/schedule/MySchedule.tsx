@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { dateTime, shortDate } from '@/lib/format';
 import {
   DAY_LABELS,
@@ -279,12 +278,6 @@ export function MySchedule({
                             <span className="badge bg-gray-100 text-gray-700">
                               {TASK_STATUS_LABELS[b.taskStatus]}
                             </span>
-                            <Link
-                              href={`/projects/${b.projectId}`}
-                              className="text-sm font-medium text-brand-green-dark hover:underline"
-                            >
-                              Job
-                            </Link>
                           </div>
                         </div>
 

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '@/lib/auth';
 import { listProjects, listActiveWorkers, listCustomers } from '@/lib/data';
+import { customerSiteAddress } from '@/lib/customers';
 import {
   listScheduleTasks,
   listCompletedJobTasks,
@@ -16,6 +17,7 @@ import {
 } from '@/lib/schedule-data';
 import { addDays, today, weekStart } from '@/lib/schedule-math';
 import { PageHeader } from '@/components/ui';
+import { ListMemory } from '@/components/ListMemory';
 import { ScheduleViews } from './ScheduleViews';
 import { MySchedule } from './MySchedule';
 import type { PublishedInfo } from './PublishBar';
@@ -34,7 +36,11 @@ export const dynamic = 'force-dynamic';
  * history: read-only in every view, and out of every count of work still to
  * plan or staff.
  */
-export default async function SchedulePage() {
+export default async function SchedulePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ job?: string }>;
+}) {
   const me = await getCurrentUser();
   if (!me) redirect('/login');
 
@@ -88,6 +94,11 @@ export default async function SchedulePage() {
       </div>
     );
   }
+
+  // `?job=` opens the board on one job — filtered to it, expanded, scrolled to
+  // the week its work starts — the link its own Schedule tab offers.
+  const { job } = await searchParams;
+  const focusProjectId = job != null && Number.isFinite(Number(job)) ? Number(job) : null;
 
   const [
     projects,
@@ -147,6 +158,8 @@ export default async function SchedulePage() {
 
   return (
     <div>
+      {/* Remembers the way back for a job opened off the board or the crew week. */}
+      <ListMemory listKey="schedule" />
       <PageHeader
         title="Schedule"
         subtitle="Plan and save the work as a draft, then publish it to send every crew their own dates"
@@ -164,7 +177,7 @@ export default async function SchedulePage() {
         siteOptions={customers.map((c) => ({
           id: c.id,
           name: c.name,
-          address: c.address,
+          address: customerSiteAddress(c) || null,
         }))}
         // Live jobs, plus the finished ones whose work is in the history that
         // was loaded — a finished job's phases need its row to hang off.
@@ -203,6 +216,7 @@ export default async function SchedulePage() {
         canUnpublish={me.role === 'admin'}
         drafts={drafts}
         finishedProjects={finishedProjects}
+        focusProjectId={focusProjectId}
       />
     </div>
   );

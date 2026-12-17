@@ -11,6 +11,8 @@ import {
   deleteQuoteFile,
   getQuoteFile,
 } from '@/lib/data';
+import { sniffUpload, UPLOAD_REFUSED } from '@/lib/upload-types';
+import { recordAudit } from '@/lib/audit';
 
 async function requireUser() {
   const user = await getCurrentUser();
@@ -46,6 +48,7 @@ export async function uploadProjectFileAction(
 
   const uploaded: string[] = [];
   const tooBig: string[] = [];
+  const refused: string[] = [];
 
   for (const file of files) {
     if (file.size > MAX_BYTES) {
@@ -54,7 +57,18 @@ export async function uploadProjectFileAction(
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
-    const mime = file.type || 'application/octet-stream';
+    // The stored type comes from the bytes: see lib/upload-types.ts.
+    const kind = sniffUpload(buf, file.name || '');
+    if (!kind) {
+      refused.push(file.name || 'upload');
+      void recordAudit({
+        kind: 'upload_refused',
+        actorId: user.id,
+        detail: { filename: file.name || 'upload', claimed: file.type || null },
+      });
+      continue;
+    }
+    const mime = kind.mime;
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
 
     await addProjectFile({
@@ -71,14 +85,15 @@ export async function uploadProjectFileAction(
 
   revalidatePath(`/projects/${projectId}`, 'layout');
 
+  const problems: string[] = [];
+  if (tooBig.length) problems.push(`Skipped (over 10 MB): ${tooBig.join(', ')}.`);
+  if (refused.length) problems.push(`Skipped ${refused.join(', ')}. ${UPLOAD_REFUSED}`);
   if (uploaded.length === 0) {
-    return { error: `Each file must be under 10 MB — skipped ${tooBig.join(', ')}.` };
+    return { error: problems.join(' ') };
   }
   const success =
     uploaded.length === 1 ? `Uploaded ${uploaded[0]}.` : `Uploaded ${uploaded.length} files.`;
-  return tooBig.length
-    ? { success, error: `Skipped (over 10 MB): ${tooBig.join(', ')}.` }
-    : { success };
+  return problems.length ? { success, error: problems.join(' ') } : { success };
 }
 
 export async function deleteProjectFileAction(fileId: number, projectId: number) {
@@ -111,6 +126,7 @@ export async function uploadQuoteFileAction(
 
   const uploaded: string[] = [];
   const tooBig: string[] = [];
+  const refused: string[] = [];
 
   for (const file of files) {
     if (file.size > MAX_BYTES) {
@@ -119,7 +135,18 @@ export async function uploadQuoteFileAction(
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
-    const mime = file.type || 'application/octet-stream';
+    // The stored type comes from the bytes: see lib/upload-types.ts.
+    const kind = sniffUpload(buf, file.name || '');
+    if (!kind) {
+      refused.push(file.name || 'upload');
+      void recordAudit({
+        kind: 'upload_refused',
+        actorId: user.id,
+        detail: { filename: file.name || 'upload', claimed: file.type || null },
+      });
+      continue;
+    }
+    const mime = kind.mime;
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
 
     await addQuoteFile({
@@ -136,14 +163,15 @@ export async function uploadQuoteFileAction(
 
   revalidatePath(`/quotes/${quoteId}/edit`);
 
+  const problems: string[] = [];
+  if (tooBig.length) problems.push(`Skipped (over 10 MB): ${tooBig.join(', ')}.`);
+  if (refused.length) problems.push(`Skipped ${refused.join(', ')}. ${UPLOAD_REFUSED}`);
   if (uploaded.length === 0) {
-    return { error: `Each file must be under 10 MB — skipped ${tooBig.join(', ')}.` };
+    return { error: problems.join(' ') };
   }
   const success =
     uploaded.length === 1 ? `Uploaded ${uploaded[0]}.` : `Uploaded ${uploaded.length} files.`;
-  return tooBig.length
-    ? { success, error: `Skipped (over 10 MB): ${tooBig.join(', ')}.` }
-    : { success };
+  return problems.length ? { success, error: problems.join(' ') } : { success };
 }
 
 export async function deleteQuoteFileAction(fileId: number, quoteId: number) {

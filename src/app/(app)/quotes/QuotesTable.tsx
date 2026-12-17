@@ -1,11 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { jobHref } from '@/lib/origins';
 import { quoteUndecided, type Quote } from '@/lib/types';
 import { money, shortDate } from '@/lib/format';
 import { QuoteStatusBadge, EmptyState } from '@/components/ui';
 import { WonCelebration } from '@/components/WonCelebration';
+import { MarkSoldDialog } from '@/components/quotes/MarkSoldDialog';
+import type { PurchaseOrderForm } from '@/lib/purchase-order';
 import { readListFilters, writeListFilters } from '@/lib/list-state';
 import { QuoteActions } from './QuoteActions';
 import {
@@ -93,6 +97,15 @@ export function QuotesTable({ quotes }: { quotes: Quote[] }) {
   const [busy, setBusy] = useState(false);
   // How many quotes the last bulk sale actually converted; > 0 runs the party.
   const [soldCount, setSoldCount] = useState(0);
+  // A bulk sale in progress: the quotes still to be asked about, in order, and
+  // the answers given so far. The PO question is asked one quote at a time
+  // before anything is converted, so cancelling part-way converts nothing.
+  const [selling, setSelling] = useState<{
+    ids: number[];
+    index: number;
+    answers: { id: number; po: PurchaseOrderForm }[];
+  } | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   const categories = useMemo(
@@ -214,16 +227,24 @@ export function QuotesTable({ quotes }: { quotes: Quote[] }) {
    */
   function bulkMarkSold() {
     if (openSelectedIds.length === 0) return;
-    if (
-      confirm(
-        `Mark ${openSelectedIds.length} quote${openSelectedIds.length === 1 ? '' : 's'} sold and create a project for each?`,
-      )
-    ) {
-      void runBulk(async () => {
-        const res = await bulkMarkQuotesSoldAction(openSelectedIds);
-        if (res?.count) setSoldCount(res.count);
-      });
+    setBulkError(null);
+    setSelling({ ids: openSelectedIds, index: 0, answers: [] });
+  }
+
+  /** One quote answered; ask about the next, or convert them all. */
+  function soldAnswered(po: PurchaseOrderForm) {
+    if (!selling) return;
+    const answers = [...selling.answers, { id: selling.ids[selling.index], po }];
+    if (selling.index + 1 < selling.ids.length) {
+      setSelling({ ...selling, index: selling.index + 1, answers });
+      return;
     }
+    setSelling(null);
+    void runBulk(async () => {
+      const res = await bulkMarkQuotesSoldAction(answers);
+      if (res?.count) setSoldCount(res.count);
+      if (res?.errors?.length) setBulkError(`Not sold — ${res.errors.join('; ')}`);
+    });
   }
 
   function bulkMarkLost() {
@@ -254,6 +275,27 @@ export function QuotesTable({ quotes }: { quotes: Quote[] }) {
         headline={soldCount === 1 ? 'Sold!' : `${soldCount} quotes sold!`}
         onDone={() => setSoldCount(0)}
       />
+      {selling && (
+        <MarkSoldDialog
+          // Keyed so each quote gets a fresh dialog rather than the last one's answers.
+          key={selling.ids[selling.index]}
+          quoteId={selling.ids[selling.index]}
+          open
+          step={{ index: selling.index + 1, total: selling.ids.length }}
+          confirmLabel={
+            selling.index + 1 < selling.ids.length
+              ? 'Next quote →'
+              : `Mark ${selling.ids.length} sold`
+          }
+          onCancel={() => setSelling(null)}
+          onConfirm={soldAnswered}
+        />
+      )}
+      {bulkError && (
+        <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+          {bulkError}
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <input
           type="search"
@@ -420,10 +462,24 @@ export function QuotesTable({ quotes }: { quotes: Quote[] }) {
                       {money(q.bid_value)}
                     </td>
                     <td className="px-4 py-3">
-                      <QuoteStatusBadge status={q.status} />
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <QuoteStatusBadge status={q.status} />
+                        {/* A sold quote is half the story; the job it became
+                            is the other half, one click on. */}
+                        {q.project_id != null && (
+                          <Link
+                            href={jobHref(q.project_id, { from: 'quotes' })}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs font-semibold text-brand-green-dark hover:underline"
+                            title="Open the job this quote became"
+                          >
+                            Job →
+                          </Link>
+                        )}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <QuoteActions id={q.id} status={q.status} />
+                      <QuoteActions id={q.id} status={q.status} projectId={q.project_id} />
                     </td>
                   </tr>
                 ))}

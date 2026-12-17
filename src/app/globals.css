@@ -224,6 +224,16 @@ body {
     transition-duration: 140ms;
   }
 
+  /* A side panel arrives from the right edge it belongs to. */
+  .anim-drawer {
+    transform: translateX(0);
+    transition: transform 220ms var(--ease-out);
+  }
+  .anim-drawer[data-state='closed'] {
+    transform: translateX(100%);
+    transition-duration: 180ms;
+  }
+
   .anim-scrim {
     opacity: 1;
     transition: opacity 200ms var(--ease-out);
@@ -244,6 +254,14 @@ body {
   .anim-pop[data-state='closed'],
   .anim-modal[data-state='closed'] {
     transform: none;
+  }
+  /* The drawer has nothing but movement; without it, it simply appears. */
+  .anim-drawer {
+    transition: none;
+  }
+  .anim-drawer[data-state='closed'] {
+    transform: none;
+    opacity: 0;
   }
   .btn:active:not(:disabled),
   .card-interactive:active {

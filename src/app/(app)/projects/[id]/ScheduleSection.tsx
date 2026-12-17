@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { shortDate } from '@/lib/format';
 import {
@@ -52,6 +53,8 @@ export function ScheduleSection({
   published = null,
   changes = [],
   canUnpublish = false,
+  boardHref,
+  showHold = true,
 }: {
   project: ProjectOption;
   tasks: ScheduleTaskRow[];
@@ -63,6 +66,10 @@ export function ScheduleSection({
   /** Reasons logged against this job, newest first — publishing isn't required. */
   changes?: ScheduleChange[];
   canUnpublish?: boolean;
+  /** This job on the whole-company board, where its crew is booked against everyone else's. */
+  boardHref?: string;
+  /** Off where the page already carries the hold control beside the status. */
+  showHold?: boolean;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState<{ task?: ScheduleTaskRow } | null>(null);
@@ -129,21 +136,30 @@ export function ScheduleSection({
             projectedEnd={projected}
             compact={false}
           />
-          <OnHoldControl
-            projectId={project.id}
-            projectName={project.name}
-            onHold={!!project.on_hold}
-            reason={project.on_hold_reason ?? null}
-            since={project.on_hold_since ?? null}
-            compact={false}
-          />
+          {showHold && (
+            <OnHoldControl
+              projectId={project.id}
+              projectName={project.name}
+              onHold={!!project.on_hold}
+              reason={project.on_hold_reason ?? null}
+              since={project.on_hold_since ?? null}
+              compact={false}
+            />
+          )}
         </div>
-        <button
-          className="text-sm font-medium text-brand-green-dark hover:underline"
-          onClick={() => setEditing({})}
-        >
-          + Add Phase
-        </button>
+        <div className="flex items-center gap-4 text-sm font-medium">
+          {boardHref && (
+            <Link href={boardHref} className="no-print text-brand-green-dark hover:underline">
+              Open on the schedule board →
+            </Link>
+          )}
+          <button
+            className="text-brand-green-dark hover:underline"
+            onClick={() => setEditing({})}
+          >
+            + Add Phase
+          </button>
+        </div>
       </div>
 
       {rows.length === 0 ? (

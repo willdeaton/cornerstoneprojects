@@ -2,6 +2,7 @@
 
 import { useActionState } from 'react';
 import { resetPasswordAction, type ResetPasswordState } from '@/app/actions/auth';
+import { MIN_PASSWORD_LENGTH } from '@/lib/password-policy';
 
 export function ResetPasswordForm({ token }: { token: string }) {
   const [state, action, pending] = useActionState<ResetPasswordState, FormData>(
@@ -22,8 +23,8 @@ export function ResetPasswordForm({ token }: { token: string }) {
           name="password"
           type="password"
           autoComplete="new-password"
-          minLength={6}
-          placeholder="At least 6 characters"
+          minLength={MIN_PASSWORD_LENGTH}
+          placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
           required
         />
       </div>
@@ -37,7 +38,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
           name="confirm"
           type="password"
           autoComplete="new-password"
-          minLength={6}
+          minLength={MIN_PASSWORD_LENGTH}
           required
         />
       </div>

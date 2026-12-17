@@ -299,6 +299,77 @@ export interface ApprovalReportSummary {
   notes: string[];
 }
 
+/* ------------------------------------------------- Monthly backup email */
+
+/** The counts the backup email reports — what went into the zip. */
+export interface BackupEmailSummary {
+  quotes: number;
+  projects: number;
+  invoices: number;
+  timeEntries: number;
+  projectFiles: number;
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+}
+
+/**
+ * SCHEDULED (once a month): the backup for the month that just closed, sent to
+ * everyone subscribed to it. The ZIP rides along as an attachment when it fits
+ * the provider's size limit; otherwise the email says so and links to the
+ * same month under Settings → Backup. Either way it links there for the full
+ * export with the quote PDFs, which only the browser can render.
+ */
+export function buildMonthlyBackupEmail(
+  recipient: Recipient,
+  monthLabel: string,
+  summary: BackupEmailSummary,
+  attachment: { attached: true; fileName: string; sizeMb: number } | { attached: false; sizeMb: number },
+  backupUrl: string
+): RenderedEmail {
+  const hello = recipient.first_name ? `Hi ${esc(recipient.first_name)},` : 'Hi,';
+  const counts = [
+    plural(summary.quotes, 'quote'),
+    plural(summary.projects, 'project'),
+    plural(summary.invoices, 'invoice'),
+    plural(summary.timeEntries, 'time entry', 'time entries'),
+    plural(summary.projectFiles, 'project file'),
+  ].join(', ');
+  const size =
+    attachment.sizeMb < 1
+      ? `${Math.max(1, Math.round(attachment.sizeMb * 1024))} KB`
+      : `${attachment.sizeMb.toFixed(1)} MB`;
+
+  const delivery = attachment.attached
+    ? `<p>The backup is attached as <strong>${esc(attachment.fileName)}</strong> (${size}).</p>`
+    : `<p>At ${size} the backup is too large to attach to an email. Download it from the
+       tracker instead: <a href="${backupUrl}">Settings &rarr; Backup</a>, already set to
+       ${esc(monthLabel)}.</p>`;
+
+  return {
+    subject: `Monthly backup — ${monthLabel}`,
+    html: `
+      <div style="${WRAP}">
+        <p>${hello}</p>
+        <p>${esc(monthLabel)} has closed. Here is its data backup:
+        <strong>${counts}</strong>.</p>
+        ${delivery}
+        <p style="${MUTED}">Inside the ZIP: <strong>data.xlsx</strong> with a sheet each for
+        quotes and their line items, projects, invoices, project notes, time entries, the
+        schedule, customers, pricing and subcontractors; an <strong>invoices/</strong> folder
+        with each invoice PDF; and a <strong>project-files/</strong> folder with every file
+        attached to a project that month. The quote PDFs are not in the emailed copy — the
+        full export with them is one click under
+        <a href="${backupUrl}">Settings &rarr; Backup</a>.</p>
+        <p style="${MUTED}">You're receiving this because you're subscribed to the monthly
+        backup. It goes out once a month, covering the month that just ended.</p>
+        ${SIGNOFF}
+      </div>
+    `,
+  };
+}
+
 /** Escape user-entered text (names, shift notes) interpolated into email HTML. */
 function esc(s: string): string {
   return s
