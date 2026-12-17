@@ -479,8 +479,8 @@ body {
   animation-fill-mode: both;
 }
 
-/* Reduced motion keeps the moment, drops the movement: the image still arrives,
-   it just fades in, holds still, and the confetti sits this one out. */
+/* Reduced motion keeps the moment, drops the movement: the video still arrives,
+   it just fades in rather than bouncing, and the confetti sits this one out. */
 @media (prefers-reduced-motion: reduce) {
   .won-pop {
     animation-name: won-scrim-in;
