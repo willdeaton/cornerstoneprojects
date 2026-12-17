@@ -16,7 +16,7 @@
   "dependencies": {
     "@react-pdf/renderer": "^4.9.2",
     "bcryptjs": "^2.4.3",
-    "html2pdf.js": "^0.10.3",
+    "html2pdf.js": "^0.14.0",
     "jszip": "^3.10.1",
     "next": "^15.5.20",
     "pg": "^8.13.1",

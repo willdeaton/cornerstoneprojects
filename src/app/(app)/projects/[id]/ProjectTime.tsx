@@ -1,8 +1,13 @@
 'use client';
 
+import { useState } from 'react';
 import type { TimeEntryWithUser } from '@/lib/data';
 import { dateTime, duration } from '@/lib/format';
 
+/**
+ * The time on the job: the total, and the shifts behind it a click away. The
+ * total is what the job page is read for; the entries are for checking it.
+ */
 export function ProjectTime({
   entries,
   totalHours,
@@ -10,31 +15,39 @@ export function ProjectTime({
   entries: TimeEntryWithUser[];
   totalHours: number;
 }) {
+  const [open, setOpen] = useState(false);
   const closed = entries.filter((e) => e.clock_out);
+  const running = entries.length - closed.length;
   const contributors = new Set(entries.map((e) => e.user_name)).size;
 
   return (
     <div className="card p-5">
-      <h2 className="brand-heading mb-4 text-sm text-brand-gray">Time Worked</h2>
-
-      <div className="mb-4 rounded-lg border border-brand-green/40 bg-brand-green/10 p-4">
-        <p className="text-xs font-semibold uppercase tracking-wide text-brand-gray">Total Logged</p>
-        <p className="mt-1 text-2xl font-bold text-brand-ink">{totalHours.toFixed(1)}h</p>
-        <p className="mt-0.5 text-xs text-brand-gray">
-          {closed.length} {closed.length === 1 ? 'entry' : 'entries'}
-          {contributors > 0
-            ? ` · ${contributors} ${contributors === 1 ? 'person' : 'people'}`
-            : ''}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="brand-heading text-sm text-brand-gray">Time Worked</h2>
+          <p className="tnum text-2xl font-bold text-brand-ink">{totalHours.toFixed(1)}h</p>
+          <p className="text-xs text-brand-gray">
+            {closed.length} {closed.length === 1 ? 'entry' : 'entries'}
+            {contributors > 0
+              ? ` · ${contributors} ${contributors === 1 ? 'person' : 'people'}`
+              : ''}
+            {running > 0 ? ` · ${running} on the clock now` : ''}
+          </p>
+        </div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            className="text-sm font-medium text-brand-green-dark hover:underline"
+            aria-expanded={open}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? 'Hide entries' : 'Show entries'}
+          </button>
+        )}
       </div>
 
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-brand-gray">
-        Recent Entries
-      </h3>
-      {entries.length === 0 ? (
-        <p className="py-3 text-center text-sm text-brand-gray">No time logged yet.</p>
-      ) : (
-        <ul className="divide-y divide-black/5">
+      {open && (
+        <ul className="mt-4 divide-y divide-black/5 border-t border-surface-line">
           {entries.map((e) => (
             <li key={e.id} className="flex items-center justify-between py-2.5 text-sm">
               <div>

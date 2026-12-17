@@ -1,18 +1,23 @@
-# Quote-won celebration images
+# Quote-won celebration video
 
-`WonCelebration` (src/components/WonCelebration.tsx) picks one of these at
-random and throws it up full-screen whenever a quote is marked sold.
+`WonCelebration` (src/components/WonCelebration.tsx) plays this full-screen
+whenever a quote is marked sold, and clears itself the moment the clip ends.
 
-Expected files — any of them missing just means that pick falls back to a plain
-"SOLD!" card, so a gap here never breaks the flow:
+| File      | What it is                                            |
+| --------- | ----------------------------------------------------- |
+| `won.mp4` | The ~10 second "Job Won" clip: the crew, balloons and confetti. |
 
-| File        | Image                            |
-| ----------- | -------------------------------- |
-| `won-1.png` | "That's what I'm talking about!" |
-| `won-2.png` | "Yay! We got work!"              |
-| `won-3.png` | "Somebody load the truck!"       |
+To swap it, drop a replacement in here under the same name. Keep it:
 
-Keep them PNG with a white or transparent background — they're laid on a white
-card — and no wider than about 1400px, since they display at 62vh tall at most.
-To add or swap one, drop the file in here and update the `IMAGES` list in the
-component.
+- **MP4, H.264 video + AAC audio**, so every browser plays it without a plugin.
+- **About 10 seconds.** The overlay holds exactly as long as the clip, so a
+  longer file keeps people waiting on a sale; a click or key skips it anyway.
+- **Landscape, no wider than ~1400px**, and a modest bitrate: the file is
+  fetched the moment someone marks a quote sold, so a huge one shows up late.
+  Something like `ffmpeg -i in.mp4 -c:v libx264 -crf 23 -pix_fmt yuv420p
+  -movflags +faststart -c:a aac -b:a 128k won.mp4` is plenty.
+
+It plays with sound when the browser allows it (it always does right after a
+click), and falls back to muted otherwise. If the file is missing or won't
+play, the overlay shows a plain "SOLD!" card for a couple of seconds instead,
+so a gap here never breaks the flow.

@@ -5,10 +5,21 @@ import { isoDate, runBackup } from './run-backup';
 
 type Phase = 'idle' | 'working' | 'done' | 'error';
 
-export function BackupPanel() {
+/**
+ * `initialFrom` / `initialTo` preset the range — the monthly backup email links
+ * here with the month it covers, so the full export (quote PDFs included) is
+ * one click. Without them the range runs from the start of the year to today.
+ */
+export function BackupPanel({
+  initialFrom,
+  initialTo,
+}: {
+  initialFrom?: string;
+  initialTo?: string;
+}) {
   const today = new Date();
-  const [from, setFrom] = useState(isoDate(new Date(today.getFullYear(), 0, 1)));
-  const [to, setTo] = useState(isoDate(today));
+  const [from, setFrom] = useState(initialFrom ?? isoDate(new Date(today.getFullYear(), 0, 1)));
+  const [to, setTo] = useState(initialTo ?? isoDate(today));
   const [phase, setPhase] = useState<Phase>('idle');
   const [message, setMessage] = useState('');
   const [error, setError] = useState<string | null>(null);

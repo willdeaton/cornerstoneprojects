@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { fileResponse } from '@/lib/serve-file';
 import { getInvoiceFile } from '@/lib/data';
 
 export const runtime = 'nodejs';
@@ -22,23 +23,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const file = await getInvoiceFile(Number(id));
   if (!file) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  // Stored as a data URL: data:<mime>;base64,<payload>
-  const comma = file.data.indexOf(',');
-  const base64 = comma >= 0 ? file.data.slice(comma + 1) : file.data;
-  const bytes = Buffer.from(base64, 'base64');
-
   const download = new URL(req.url).searchParams.get('download') === '1';
-  const asciiName = (file.filename || 'invoice.pdf')
-    .replace(/[^\x20-\x7E]/g, '_')
-    .replace(/"/g, '');
-
-  return new NextResponse(bytes, {
-    status: 200,
-    headers: {
-      'Content-Type': file.mime || 'application/octet-stream',
-      'Content-Length': String(bytes.length),
-      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${asciiName}"`,
-      'Cache-Control': 'private, no-store',
-    },
-  });
+  return fileResponse(file, { download, fallbackName: 'invoice.pdf' });
 }

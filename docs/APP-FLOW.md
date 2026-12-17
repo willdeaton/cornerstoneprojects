@@ -77,7 +77,25 @@ per-feature work. It can only ever *lower* access — the cookie is honoured onl
 when the real role is `admin`, and only for `manager`/`employee`.
 
 Auth itself is a plain httpOnly session cookie (`cs_session`) → `sessions` row →
-user, 30-day expiry, bcrypt password hashes.
+user, 30-day expiry, bcrypt password hashes. Sign-in, "forgot password" and the
+reset form are rate limited per address and per account (`src/lib/rate-limit.ts`,
+in-process sliding windows), the password rule lives in
+`src/lib/password-policy.ts`, and every auth and account event is written to
+`auth_events` (`src/lib/audit.ts`, shown at `/settings/activity`). Managers may
+not touch admin accounts (`adminGuard` in `src/app/actions/users.ts`). Uploads
+are typed from their bytes (`src/lib/upload-types.ts`) and served through
+`src/lib/serve-file.ts`, which shows only images and PDFs inline.
+
+**Idle sign-out** — 20 minutes without input signs the person out, with a
+"still there?" dialog for the last minute (`src/components/IdleTimeout.tsx`,
+numbers in `src/lib/session-policy.ts`). The last moment of activity is kept in
+localStorage so every tab of the app shares it. The browser reports activity to
+the server (`touchSessionAction` → `sessions.last_active_at`) at most once a
+minute, and `getCurrentUser()` refuses a session idle past the limit plus a
+two-minute grace — so a closed laptop or a stopped tab cannot keep a session
+alive. Background re-reads (the live schedule) deliberately don't count as
+activity. The `/tv` board, which nobody touches, keeps itself alive while it is
+on a visible screen (`KeepSessionAlive`).
 
 ## The sections, and what's in each
 
@@ -89,7 +107,12 @@ decided in the past 14 days. One `getDashboard()` call fires all its queries
 concurrently. Blocked for `employee`.
 
 ### Quotes `/quotes`
-The prospective pipeline, tabbed Open / Sold / Lost / All.
+The prospective pipeline, tabbed Open / Sold / Lost / All. A sold quote knows
+the job it became: `Quote.project_id` is a subselect over `projects.quote_id`
+(first job wins, the same rule `getQuoteSyncPair` uses), so the Sold tab shows a
+"Job →" link beside the badge, the row menu offers "Open Project", and the quote
+page carries a banner naming the job with links to it, its schedule and its
+billing.
 
 A quote row is both a **pipeline record** and, optionally, a **full
 customer-facing document**. `quotes` carries the header (customer, contact,
@@ -104,8 +127,10 @@ exclusions, markup rate) and `quote_line_items` carries three *kinds* of row:
 
 **Quote builder** (`QuoteBuilder.tsx`, the largest component in the app) edits
 all of this in one screen, pulls customers/contacts/units/categories/price-book
-items from the Settings catalogs, and offers to save new worksheet rows *back*
-into the price book on save. Money math lives in `src/lib/quote-math.ts` — markup
+items from the Data catalogs, and offers to save new worksheet rows *back*
+into the price book on save. A customer **and a contact** are required; the
+contact picker opens with an **Add new contact** row at the top so one can be
+created without leaving the quote. Money math lives in `src/lib/quote-math.ts` — markup
 is **per line**, rounded to cents so the printed total always equals the sum of
 the printed lines. There is no tax.
 
@@ -135,14 +160,37 @@ Save & new · Save**. Mark as Sold runs the same conversion as the list's menu
 saved, undecided quote; View PDF saves unsaved edits on the way; Save & new
 lands on a blank builder, keyed by the quote just saved so it remounts empty.
 
-**The hand-off**: marking a quote **Sold** calls `convertQuoteToProject()` — one
+**Change history** (`quote_versions`, `src/lib/quote-history.ts`). The quotes
+row only ever holds the latest state, so every save that changes something
+writes one version row: a JSONB snapshot of the header and line items (built by
+Postgres from the rows — `QUOTE_SNAPSHOT_SQL` in `db.ts` — so the app's
+snapshots and the migration's backfilled baseline are the same shape), plus a
+one-line `summary` and a field-by-field `changes` list computed at write time
+by `diffQuoteVersions`. The diff leads with the total, then the three line
+groups (customer-facing, worksheet, option lines) as a multiset so a reorder
+never reads as every line changing, then the header fields. A save that
+changes nothing writes nothing. Version 1 is the quote as created, or — for
+quotes older than the table — as it stood when tracking began (backfilled by
+the migration, and lazily on first edit for quotes seeded afterwards). The
+builder's **Change History** card lists versions newest first;
+`/quotes/[id]/versions/[version]` renders a snapshot through the same
+`QuoteDocument` the print page uses, with prev/next and a PDF download.
+
+**The hand-off**: marking a quote **Sold** first asks the PO question
+(`MarkSoldDialog`, fields shared with the job's PO card via
+`PurchaseOrderFields`, parsed by `src/lib/purchase-order.ts`): **received**
+with the number, **awaiting** one on its way, or **none** with a billing
+contact — picked from the customer's contacts, added inline, or typed when the
+customer isn't on the books. Then `convertQuoteToProject(id, po)` runs — one
 transaction that inserts a `projects` row (carrying quote number, customer,
-name, category, bid value, and a site address taken from the quote's project
-location or the customer's address), flips the quote to `sold`, and commits. It
-also queues the job for that day's sold-work digest. This is the *only* bridge
+name, category, bid value, a site address taken from the quote's project
+location or the customer's address, and the PO answer: `po_status`, the PO
+fields, `billing_contact_*`), flips the quote to `sold`, and commits. It also
+queues the job for that day's sold-work digest. This is the *only* bridge
 between the two halves of the app. Conversion is guarded on the quote still
 being undecided (open or awaiting response), so a quote reopened and sold a
-second time can't leave two jobs behind it.
+second time can't leave two jobs behind it. The bulk Mark Sold asks the same
+question once per quote before converting any of them.
 
 **Quote stages**: `open` (being worked up) → `awaiting_response` (sent to the
 customer, waiting on their answer) → `sold` or `lost`. Open and awaiting
@@ -182,8 +230,24 @@ Sold work, tabbed Active / Not Started / In Progress / Completed / All. The list
 shows status, progress, value, hours logged, due date, and — for admins and
 managers only — each job's derived billing stage badge.
 
-The **detail page** is the busiest screen in the app and the hub everything else
-hangs off:
+The **detail page** has two tabs. **Overview** is the job top to bottom — a
+one-line status & progress control, the schedule section, one billing card
+(`src/components/billing/JobBilling.tsx`, admins and managers only), and time
+worked with the entries behind a "Show entries" toggle. **Notes, Files &
+Receipts** is the paperwork. The older routes (`/schedule`, `/billing`, `/time`,
+`/files`, `/receipts`) redirect to the right tab so old links keep working.
+
+The page remembers **where it was opened from**. Links to a job from the
+Billing desk, the Schedule board and the Quotes list carry `?from=billing` /
+`schedule` / `quotes` (`src/lib/origins.ts`), the tab strip keeps it, and the
+"← Back" link (`OriginBackLink` in `src/components/ListMemory.tsx`) returns to
+that page — with its tab, filters and scroll restored from the same
+sessionStorage memory the lists already use — rather than to the Projects list.
+A `?back=/projects/12` on the quote page does the same for the job's quote link.
+The schedule section and the billing card each link out to the job's own row on
+the board (`/schedule?job=<id>`) and the desk (`/billing?job=<id>`).
+
+What is on it:
 
 - **Status & progress** — setting status to `completed` stamps `completed_at`,
   which is what puts the job on the billing desk and starts its aging clock.
@@ -272,12 +336,22 @@ hangs off:
   Google Maps directions link.
 
 ### Billing `/billing` — admins & managers only
-A queue you work *in*. Opening a row brings that job's whole billing down into
-the page — the same invoice ledger and the same stage controls the job's Billing
-tab uses (`src/components/billing/`), fetched a job at a time as rows are opened
-rather than shipped with the page. So a pass down the queue never leaves it, and
-a job that gets settled leaves the tab it was in as you go. The job page is
-still there for everything that isn't billing.
+The list of finished jobs with billing still to go out, and nothing else. A job
+is on it from the day it is marked Completed (or anything is invoiced against
+it) until `leftToBill` reaches zero — everything it is worth has been sent —
+or it is closed out; then it leaves on its own. Two tabs: **Ready to Bill** and
+**On Hold**. The two figures at the top are what is sitting there (Ready to
+Bill) and the contract value not yet invoiced out (Left to Bill).
+
+Opening a row (`BillingDesk.tsx`) brings the job's billing down into the page:
+the stage buttons, the PO card to record one that is missing, and the invoice
+ledger — the same components the job's billing card uses
+(`src/components/billing/`), fetched a job at a time as rows are opened.
+**Proposal** on any row opens `ProposalPanel.tsx` (over `src/components/Drawer.tsx`):
+the quote's customer-facing lines and totals, read by `listProposalLinesAction`
+in `src/app/actions/billing.ts`, so an invoice is written off what the customer
+agreed to without leaving the desk. `/billing?job=<id>` lands on that job's row
+open and scrolled into view; the job's billing card links there.
 
 Stages, all derived in `src/lib/billing.ts`:
 
@@ -302,7 +376,12 @@ value, one billed **over** it (worth checking for a change order), and money
 raised on an invoice that was never actually sent. And two PO flags, which are
 about paperwork rather than money: a finished job with **no customer PO on
 file** — not waiting on somebody to raise the invoice, waiting on the document
-that lets it go out — and a job invoiced past what its PO authorizes.
+that lets it go out — and a job invoiced past what its PO authorizes. The
+first flag reads **Awaiting customer PO** when the sale said one is coming,
+and is not raised at all on a job sold as **No PO**: that job bills to the
+contact recorded on it (`billing_contact_*`), and `awaitingPurchaseOrder()`
+knows the difference. `po_status` is NULL on jobs sold before the question
+existed, and those read exactly as before.
 
 **Left to bill** — contract value less what has actually gone out — is shown per
 job and totalled desk-wide. It is wider than the short-billed variance on
@@ -320,7 +399,13 @@ anywhere, and it is undone by editing that row in the ledger like any other.
 
 ### Schedule `/schedule`
 Two views over one load of the same rows, and the split between them is the
-whole design.
+whole design. Which view, which week, how wide, and the filters are remembered
+in sessionStorage (`schedule:views` / `schedule:board` / `schedule:crew`), so
+leaving for a job and coming back lands on the same picture. `/schedule?job=<id>`
+overrides that memory once: the board opens on the week the job's work starts,
+filtered to it and expanded (a job with no phases yet still earns its row, since
+"not planned" is the answer being asked for), and the Crew Week is searched to
+it. Every job name on the board carries `from=schedule` for the way back.
 
 **Job Timeline — plans the *work*.** A job is an ordered set of **phases**
 (`schedule_tasks`), each carrying: an *earliest* start, a duration in **working
@@ -450,8 +535,8 @@ and without an address, and their site visits appear there too — with the
 address, and what they're going for.
 
 **Status board** `/tv` is the same rows for a wall screen. Deliberately outside
-the `(app)` group — the sidebar, the "view as" switcher and the backup reminder
-are all things you click, and none belong on a TV — so what's left is the
+the `(app)` group — the sidebar and the "view as" switcher are things you
+click, and neither belongs on a TV — so what's left is the
 schedule itself, dark and full-bleed, rotating through three screens: **today**
 (a card per job with crew on it), the **crew week** (a row per person over a
 Monday-anchored fortnight, weekends off the grid unless worked, a run of days on
@@ -505,32 +590,62 @@ time from the same email. A settings-table run-lock keyed by the week's Monday
 means exactly one worker sends, even across restarts; the claim is released if
 nothing actually went out, so a failed Monday retries.
 
-### Settings `/settings` — admins & managers only
-Two flyout groups:
+### Settings & Data `/settings/…` — admins & managers only
+Two sidebar flyouts, each listing its pages (both are served by the `/settings`
+layout, which titles the page after whichever group it falls in):
 
-- **System Settings** — **Company** (name, address, phone, email, website, logos
+- **Settings** — **Company** (name, address, phone, email, website, logos
   and default quote terms, all shown on customer-facing PDFs), **Email** (sender
-  identity), **Users**.
+  identity), **Users**, **Backup**.
 - **Data** — **Customers** (+ named contacts, feeding the quote picker),
   **Subcontractors**, **Pricing** (the price book, plus units and categories),
-  **Non-Working Days** (holidays that drop out of every duration calculation),
-  **Backup**.
+  **Non-Working Days** (holidays that drop out of every duration calculation).
+
+**Customers** (`/settings/customers`) is a list page and a page per customer.
+The list (`CustomersTable.tsx`) is one row per `customers` record with its main
+contact, region, last finished job and last estimate — the last two read off
+`projects` and `quotes` by **customer name** (`listCustomerActivity`), since
+neither table carries a customer id; a quote can name a customer that was never
+saved. Region chips count and filter the list; the status filter defaults to
+active only. A row opens `/settings/customers/[id]` (`CustomerEditor.tsx`,
+also the `/new` page): the company card, the billing card and the contacts.
+The rules live in `checkCustomer` (`actions/catalog.ts`): a **residential**
+customer is forced to abbreviation `RES` and region `Core`, `RES` is refused on
+a commercial customer, and the abbreviation's unique index
+(`idx_customers_abbreviation_commercial`) excludes residential rows so every
+homeowner can share the code — the quote-number generator already suffixes a
+second number raised on the same day. At most one contact per customer is
+**main** (partial unique index; flagging one unflags the previous in the same
+transaction). The shared vocabulary — regions, terms, tax codes, the full
+address and the main-contact pick — is `src/lib/customers.ts`; the quote
+builder fills `customer_address` from the billing address (else the full
+address) and the schedule's site cards drive to the site address (else the
+full address).
 
 **Users** holds more than access: role, active flag, hourly rate, **who they
 report to** (drives approval emails), personal/work email, per-user email
 subscription checkboxes, and **Remove from scheduling** — which keeps an
 estimator or office manager out of the crew week entirely without touching their
 access or their time. Days they're already booked on are left exactly where they
-are.
+are. The list is a register; opening a row goes to the user's own page
+(`/settings/users/[id]`), where each of those facts sits beside the control that
+changes it, alongside the name and login email, their direct reports, hour
+totals and recent clock-ins (`userTimeTotals`, `listUserTime`), and the
+activity-log events by or about them (`listAuditEventsForUser`). A manager
+opening an admin's page sees the facts and none of the controls; the actions
+refuse on the server as well.
 
 **Backup** — pick a date range, and the client pulls `/api/backup` (admin/manager
 only) and builds a multi-sheet workbook plus the quote PDFs, zipped in the
-browser. A monthly reminder nudges admins from the first Monday of each month,
-covering the month that just closed, downloadable straight from the reminder.
+browser. The same backup goes out by **email** when each month closes (see
+[Email](#email)): `lib/backup-zip.ts` builds the ZIP on the server from the
+workbook and naming rules both paths share (`lib/backup-workbook.ts`), minus
+the quote PDFs the browser alone can render. The page accepts `?from=&to=` so
+the email can link straight to the month it covers.
 
 ## Email
 
-Mostly event-driven and inline; the two subscription emails and the Monday
+Mostly event-driven and inline; the three subscription emails and the Monday
 approval send are scheduled. Transport is the **SendGrid v3 HTTP API**, not
 SMTP; the key comes from `SENDGRID_API_KEY` and is never stored in the database.
 Nothing sends unless both the key and a `from_email` are set. Every send is
@@ -545,8 +660,10 @@ email failure never blocks the action that triggered it.
 | Password reset | requested from the login screen |
 | Schedule | a manager sends it out for a date range (each assignee gets only their own work) |
 | Weekly approval | Monday morning, per manager, scheduled |
+| Monthly backup | the first morning of each month, with the closed month's backup ZIP attached (or linked, when too large) |
 
-Recipients for the two digests come from per-user subscription checkboxes;
+Recipients for the digests and the monthly backup come from per-user
+subscription checkboxes;
 addresses resolve `personal_email → work_email → login email`. Bodies live in
 `src/lib/email/templates.ts`.
 
@@ -570,6 +687,16 @@ summary line (jobs and total value) over the list of what was sold or finished.
   so completing a job twice before the digest is one line. A deleted job's row
   cascades away, and a completed job reopened before the send is dropped from the
   digest — completing it again queues it fresh for a later one.
+
+**The monthly backup, in detail.** `lib/backup-scheduler.ts` ticks every five
+minutes and, from `BACKUP_SEND_HOUR` (default 06:00, payroll timezone) on the
+1st — with a catch-up window through the 7th — claims a settings-table run-lock
+keyed by the month that just closed and sends it. Recipients and configuration
+are checked before the ZIP is built, so a month nobody subscribes to costs
+nothing and is settled rather than retried; only a failed send releases the
+lock. The ZIP is attached up to `BACKUP_EMAIL_MAX_MB` (default and ceiling
+20 MB, under the provider's 30 MB message cap once base64 is counted) and
+linked otherwise. The admin button under Settings → Email bypasses the lock.
 
 ## How it all interacts — the data spine
 
@@ -850,8 +977,8 @@ want.
 > they are.
 >
 > **Backup** — pick a date range and the browser builds a multi-sheet workbook
-> plus the quote PDFs and zips it. A monthly reminder nudges admins to pull the
-> month that just closed.
+> plus the quote PDFs and zips it. The same backup is emailed when each month
+> closes.
 >
 > **Email** — mostly event-driven and inline, over a provider HTTP API rather
 > than SMTP, with the key in an environment variable and never in the database.
