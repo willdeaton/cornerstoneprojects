@@ -24,7 +24,7 @@ export function AddUserButton({
 
   return (
     <>
-      <button className="btn-primary" onClick={() => setOpen(true)}>
+      <button className="btn-primary shrink-0 whitespace-nowrap" onClick={() => setOpen(true)}>
         + Add User
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="Add User">

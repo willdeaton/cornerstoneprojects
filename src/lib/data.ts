@@ -3200,6 +3200,75 @@ export async function countAdmins(): Promise<number> {
   ))!.n;
 }
 
+/** One user, as the Users list reads them — the row the user's own page opens on. */
+export async function getUserById(id: number): Promise<UserRow | undefined> {
+  return one<UserRow>(
+    `SELECT ${USER_SELECT}
+       FROM users u
+       LEFT JOIN users m ON m.id = u.manager_id
+      WHERE u.id = $1`,
+    [id]
+  );
+}
+
+/** Whether another account already signs in with this address. */
+export async function emailTakenByOther(email: string, userId: number): Promise<boolean> {
+  const row = await one('SELECT 1 FROM users WHERE email = $1 AND id <> $2', [
+    email.trim().toLowerCase(),
+    userId,
+  ]);
+  return !!row;
+}
+
+/** Rename an account or change the address it signs in with. */
+export async function updateUserProfile(
+  id: number,
+  fields: { name: string; email: string }
+): Promise<void> {
+  await q('UPDATE users SET name = $1, email = $2 WHERE id = $3', [
+    fields.name.trim(),
+    fields.email.trim().toLowerCase(),
+    id,
+  ]);
+}
+
+/** What a user's page says about their time: recent hours and how much is on file. */
+export interface UserTimeTotals {
+  /** Net hours (minus breaks) on closed entries in the last 7 days. */
+  last7: number;
+  /** Net hours (minus breaks) on closed entries in the last 30 days. */
+  last30: number;
+  /** Every entry they have ever clocked, open ones included. */
+  entries: number;
+  /** When they last clocked in, or null if never. */
+  last_clock_in: string | null;
+}
+
+export async function userTimeTotals(userId: number): Promise<UserTimeTotals> {
+  const net = `(EXTRACT(EPOCH FROM (t.clock_out - t.clock_in))
+               - COALESCE((
+                   SELECT SUM(EXTRACT(EPOCH FROM (COALESCE(b.break_end, t.clock_out) - b.break_start)))
+                   FROM time_breaks b WHERE b.time_entry_id = t.id
+                 ), 0))`;
+  const row = await one<{ last7: number; last30: number; entries: number; last_clock_in: string | null }>(
+    `SELECT COALESCE(SUM(CASE WHEN t.clock_out IS NOT NULL AND t.clock_in > now() - INTERVAL '7 days'
+                              THEN ${net} END), 0) / 3600.0 AS last7,
+            COALESCE(SUM(CASE WHEN t.clock_out IS NOT NULL AND t.clock_in > now() - INTERVAL '30 days'
+                              THEN ${net} END), 0) / 3600.0 AS last30,
+            COUNT(*)::int AS entries,
+            MAX(t.clock_in) AS last_clock_in
+       FROM time_entries t
+      WHERE t.user_id = $1`,
+    [userId]
+  );
+  return {
+    last7: Math.max(0, Number(row?.last7) || 0),
+    last30: Math.max(0, Number(row?.last30) || 0),
+    entries: row?.entries ?? 0,
+    last_clock_in: row?.last_clock_in ?? null,
+  };
+}
+
 /** A user's display name, for showing who did something. */
 export async function getUserName(id: number): Promise<string | null> {
   const row = await one<{ name: string }>('SELECT name FROM users WHERE id = $1', [id]);

@@ -29,6 +29,7 @@ export type AuditKind =
   | 'user_reactivated'
   | 'user_manager_changed'
   | 'user_rate_changed'
+  | 'user_profile_changed'
   | 'upload_refused';
 
 export interface AuditEvent {
@@ -89,6 +90,26 @@ export async function listAuditEvents(limit = 200): Promise<AuditRow[]> {
       ORDER BY e.id DESC
       LIMIT $1`,
     [Math.min(Math.max(1, limit), 1000)]
+  );
+  return rows as AuditRow[];
+}
+
+/**
+ * The newest events that concern one person — done by them or done to their
+ * account — newest first. What the user's own page shows under Activity.
+ */
+export async function listAuditEventsForUser(userId: number, limit = 25): Promise<AuditRow[]> {
+  const db = await getDb();
+  const { rows } = await db.query(
+    `SELECT e.id, e.at, e.kind, e.actor_id, a.name AS actor_name,
+            e.target_id, t.name AS target_name, e.email, e.ip, e.detail
+       FROM auth_events e
+       LEFT JOIN users a ON a.id = e.actor_id
+       LEFT JOIN users t ON t.id = e.target_id
+      WHERE e.actor_id = $1 OR e.target_id = $1
+      ORDER BY e.id DESC
+      LIMIT $2`,
+    [userId, Math.min(Math.max(1, limit), 1000)]
   );
   return rows as AuditRow[];
 }

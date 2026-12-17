@@ -604,7 +604,13 @@ report to** (drives approval emails), personal/work email, per-user email
 subscription checkboxes, and **Remove from scheduling** — which keeps an
 estimator or office manager out of the crew week entirely without touching their
 access or their time. Days they're already booked on are left exactly where they
-are.
+are. The list is a register; opening a row goes to the user's own page
+(`/settings/users/[id]`), where each of those facts sits beside the control that
+changes it, alongside the name and login email, their direct reports, hour
+totals and recent clock-ins (`userTimeTotals`, `listUserTime`), and the
+activity-log events by or about them (`listAuditEventsForUser`). A manager
+opening an admin's page sees the facts and none of the controls; the actions
+refuse on the server as well.
 
 **Backup** — pick a date range, and the client pulls `/api/backup` (admin/manager
 only) and builds a multi-sheet workbook plus the quote PDFs, zipped in the

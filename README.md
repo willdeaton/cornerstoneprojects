@@ -278,7 +278,12 @@ Built with Next.js 15 (App Router) + TypeScript, Tailwind CSS, PostgreSQL
   browser that was simply closed is covered too. (The `/tv` wall board keeps
   its own session alive while it is on screen.) Roles: **admin**,
   **manager**, **employee** — an employee gets the time clock and their own
-  schedule, nothing else. User management lives under **Settings → Users**.
+  schedule, nothing else. User management lives under **Settings → Users**:
+  a list of everyone, and **one page per user** that opens from their row and
+  holds everything about them — name and login email, role, access, who they
+  report to and who reports to them, hourly rate, scheduling, email addresses
+  and subscriptions, their recent time, and their slice of the activity log —
+  with each change made right where the fact is shown.
   Being scheduled is its own switch there — **Remove from scheduling** keeps
   somebody out of the crew week entirely (an estimator, an office manager,
   anyone who clocks in but isn't crew) without touching their access or their

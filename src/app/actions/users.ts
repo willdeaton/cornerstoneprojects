@@ -13,7 +13,10 @@ import { clientIp } from '@/lib/rate-limit';
 import {
   createUserRow,
   updateUserEmailFields,
+  updateUserProfile,
   emailExists,
+  emailTakenByOther,
+  getUserById,
   setUserRole,
   setUserActive,
   setUserPassword,
@@ -185,6 +188,46 @@ export async function updateUserSubscriptionsAction(
   await updateUserEmailFields(id, readEmailFields(formData));
   revalidatePath('/settings/users');
   return { success: 'Subscriptions updated.' };
+}
+
+/**
+ * Rename an account or change the address it signs in with. The address is
+ * what the person types at the login screen, so it has to stay unique; a
+ * change is recorded in the activity log like every other account edit.
+ */
+export async function updateUserProfileAction(
+  id: number,
+  input: { name: string; email: string }
+): Promise<{ ok: boolean; error?: string }> {
+  const me = await requireManager();
+  const refused = await adminGuard(me, id);
+  if (refused) return { ok: false, error: refused };
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  if (!name) return { ok: false, error: 'A name is required.' };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: 'Enter a valid email address.' };
+  }
+  const current = await getUserById(id);
+  if (!current) return { ok: false, error: 'User not found.' };
+  if (await emailTakenByOther(email, id)) {
+    return { ok: false, error: 'Another user already signs in with that email.' };
+  }
+  if (name === current.name && email === current.email) return { ok: true };
+  await updateUserProfile(id, { name, email });
+  void recordAudit({
+    kind: 'user_profile_changed',
+    actorId: me.id,
+    targetId: id,
+    email,
+    ip: await clientIp(),
+    detail: {
+      ...(name !== current.name ? { name } : {}),
+      ...(email !== current.email ? { email } : {}),
+    },
+  });
+  revalidatePath('/settings/users');
+  return { ok: true };
 }
 
 export async function changeRoleAction(id: number, role: Role): Promise<{ ok: boolean; error?: string }> {
