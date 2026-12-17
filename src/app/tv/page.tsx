@@ -28,9 +28,9 @@ const DEFAULT_WEEKS = 3;
 /**
  * The office status board — the Schedule, for a TV nobody touches.
  *
- * Deliberately outside the `(app)` group: the app shell's sidebar, the "view
- * as" switcher and the backup reminder are all things you click, and none of
- * them belong on a screen on the wall. What's left is the schedule itself,
+ * Deliberately outside the `(app)` group: the app shell's sidebar and the
+ * "view as" switcher are things you click, and neither belongs on a screen on
+ * the wall. What's left is the schedule itself,
  * full-bleed and dark, rotating between today's jobs, where everybody is this
  * fortnight, and the weeks ahead.
  *

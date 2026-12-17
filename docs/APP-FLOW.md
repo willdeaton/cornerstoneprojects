@@ -427,8 +427,8 @@ and without an address, and their site visits appear there too — with the
 address, and what they're going for.
 
 **Status board** `/tv` is the same rows for a wall screen. Deliberately outside
-the `(app)` group — the sidebar, the "view as" switcher and the backup reminder
-are all things you click, and none belong on a TV — so what's left is the
+the `(app)` group — the sidebar and the "view as" switcher are things you
+click, and neither belongs on a TV — so what's left is the
 schedule itself, dark and full-bleed, rotating through three screens: **today**
 (a card per job with crew on it), the **crew week** (a row per person over a
 Monday-anchored fortnight, weekends off the grid unless worked, a run of days on
@@ -502,8 +502,7 @@ are.
 
 **Backup** — pick a date range, and the client pulls `/api/backup` (admin/manager
 only) and builds a multi-sheet workbook plus the quote PDFs, zipped in the
-browser. A monthly reminder nudges admins from the first Monday of each month,
-covering the month that just closed, downloadable straight from the reminder.
+browser. The monthly backup is emailed, so there is no in-app reminder.
 
 ## Email
 
@@ -827,8 +826,8 @@ want.
 > they are.
 >
 > **Backup** — pick a date range and the browser builds a multi-sheet workbook
-> plus the quote PDFs and zips it. A monthly reminder nudges admins to pull the
-> month that just closed.
+> plus the quote PDFs and zips it. The monthly backup is emailed, so there is
+> no in-app reminder.
 >
 > **Email** — mostly event-driven and inline, over a provider HTTP API rather
 > than SMTP, with the key in an environment variable and never in the database.

@@ -1,11 +1,10 @@
 /**
- * Shared backup routine used by both the Settings → Backup panel and the
- * monthly BackupReminder popup. Fetches the date-range data, builds a
+ * Backup routine behind the Settings → Backup panel. Fetches the date-range data, builds a
  * multi-sheet workbook, renders every quote to PDF, gathers project files and
  * packages the lot into a ZIP that downloads in the browser.
  *
  * Everything runs client-side, so this lives in a `.tsx` client module (it
- * renders <QuoteDocument/>) and is imported by the panel and the reminder.
+ * renders <QuoteDocument/>) and is imported by the panel.
  */
 import { QuoteDocument } from '@/app/quotes/[id]/print/QuoteDocument';
 import { richTextToPlain } from '@/lib/richtext';
