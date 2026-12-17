@@ -24,11 +24,7 @@ function coLabel(coNumber: string): string {
 export function ContractValueHistory({ changes }: { changes: ProjectValueChange[] }) {
   if (changes.length === 0) {
     return (
-      <p className="text-sm text-brand-gray">
-        The contract value hasn&apos;t moved since this job was sold. Every change to it is
-        recorded here with the reason it was given — including the ones pushed through from a
-        quote revised after the sale.
-      </p>
+      <p className="text-sm text-brand-gray">No changes since the job was sold.</p>
     );
   }
   return (

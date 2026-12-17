@@ -153,18 +153,6 @@ export function BillingStageControls({
         )}
       </div>
 
-      {/* Say what the short path will actually write, once, where the decision
-          is being made — a job with no invoices is the only case where a mark
-          creates something rather than ticking what is already there. */}
-      {nothingRaised && (canMarkBilled || canMarkPaid) && (
-        <p className="mt-2 text-xs text-brand-gray">
-          Marking a job with no invoices raised puts its contract value{' '}
-          <strong className="text-brand-ink">{money(summary.contract)}</strong> on one invoice with
-          no number and no PDF, billed against the job&apos;s PO if one is on file. Fill the detail
-          in below if you ever need it.
-        </p>
-      )}
-
       {/* Placing a hold: the reason is the point of it, so it's required. */}
       {holdOpen && !held && !closed && (
         <div className="mt-3 rounded-xl border border-surface-line bg-black/[0.02] p-3">

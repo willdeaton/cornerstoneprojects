@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState, type DragEvent } from 'react';
 import { shortDate } from '@/lib/format';
+import { readListFilters, writeListFilters } from '@/lib/list-state';
 import {
   addDays,
   computeSchedule,
@@ -272,6 +273,7 @@ export function CrewWeek({
   crewNotes = [],
   draft,
   finishedProjects = [],
+  focusProjectId = null,
 }: {
   tasks: ScheduleTaskRow[];
   /** Who is in the warehouse on which day — the standing card's bookings. */
@@ -305,6 +307,8 @@ export function CrewWeek({
    * is not work still to staff.
    */
   finishedProjects?: number[];
+  /** A job to open on (`/schedule?job=`): the work band searches for it. */
+  focusProjectId?: number | null;
 }) {
   /** How many weeks are on screen. The nav steps one week at a time regardless. */
   const [weeks, setWeeks] = useState<number>(DEFAULT_WEEKS);
@@ -315,7 +319,42 @@ export function CrewWeek({
   /** Narrows the work band to phases still missing crew. */
   const [onlyShort, setOnlyShort] = useState(false);
   /** Free-text filter over the work band — job, phase or customer. */
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() =>
+    focusProjectId != null
+      ? (tasks.find((t) => t.project_id === focusProjectId)?.project_name ?? '')
+      : ''
+  );
+
+  // The week, width and switches come back after a trip to a job and back —
+  // unless the page was opened on a job, when the deep link wins.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (focusProjectId == null) {
+      const saved = readListFilters<{
+        anchor: string;
+        weeks: number;
+        showIdle: boolean;
+        showWeekends: boolean;
+        onlyShort: boolean;
+        search: string;
+      }>('schedule:crew');
+      if (saved) {
+        if (typeof saved.anchor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.anchor)) {
+          setAnchor(weekStart(saved.anchor));
+        }
+        if (typeof saved.weeks === 'number' && saved.weeks > 0) setWeeks(saved.weeks);
+        if (typeof saved.showIdle === 'boolean') setShowIdle(saved.showIdle);
+        if (typeof saved.showWeekends === 'boolean') setShowWeekends(saved.showWeekends);
+        if (typeof saved.onlyShort === 'boolean') setOnlyShort(saved.onlyShort);
+        if (typeof saved.search === 'string') setSearch(saved.search);
+      }
+    }
+    setRestored(true);
+  }, [focusProjectId]);
+  useEffect(() => {
+    if (!restored) return;
+    writeListFilters('schedule:crew', { anchor, weeks, showIdle, showWeekends, onlyShort, search });
+  }, [restored, anchor, weeks, showIdle, showWeekends, onlyShort, search]);
   /** The card picked by click, for booking without a mouse drag. */
   const [picked, setPicked] = useState<Target | null>(null);
   /**

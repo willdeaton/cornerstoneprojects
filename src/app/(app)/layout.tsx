@@ -3,6 +3,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { activeEntry } from '@/lib/data';
 import { getBrandingUrls } from '@/lib/branding-store';
 import { AppShell } from './AppShell';
+import { IdleTimeout } from '@/components/IdleTimeout';
 
 export default async function AuthedLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
@@ -31,6 +32,7 @@ export default async function AuthedLayout({ children }: { children: React.React
       iconSrc={branding.icon}
     >
       {children}
+      <IdleTimeout />
     </AppShell>
   );
 }

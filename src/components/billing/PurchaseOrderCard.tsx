@@ -2,16 +2,23 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Project } from '@/lib/types';
+import type { CustomerContact, Project } from '@/lib/types';
 import { money, shortDate } from '@/lib/format';
 import {
-  hasPurchaseOrder,
   poRemaining,
   poOverrun,
+  purchaseOrderStatus,
   type BillingStage,
   type JobPurchaseOrder,
 } from '@/lib/billing';
-import { setPurchaseOrderAction } from '@/app/actions/billing';
+import {
+  blankPurchaseOrderForm,
+  billingContactLabel,
+  purchaseOrderFormFrom,
+  type PurchaseOrderForm,
+} from '@/lib/purchase-order';
+import { PurchaseOrderFields } from '@/components/quotes/PurchaseOrderFields';
+import { billingContactOptionsAction, setPurchaseOrderAction } from '@/app/actions/billing';
 
 /**
  * The customer's PO for the job — recorded before anything is billed, which is
@@ -20,25 +27,23 @@ import { setPurchaseOrderAction } from '@/app/actions/billing';
  * A PO normally arrives with the award, weeks before the first invoice; the
  * number typed onto that invoice is a number somebody had to go and find, and
  * a job whose PO never got written down anywhere is a job that gets billed and
- * then bounced. So it is recorded against the job the day it lands, sits on the
- * billing card from then on, and fills in every invoice raised afterwards.
+ * then bounced. So the question is asked the moment the quote is marked sold
+ * (see `MarkSoldDialog`), the answer sits on this card from then on, and a PO
+ * on file fills in every invoice raised afterwards.
+ *
+ * The answer has three shapes, and the card shows which: a PO on file, a PO
+ * the customer is still sending (flagged on the desk until it lands), or a
+ * customer who doesn't issue them, in which case the card names who the
+ * invoice goes to instead. A job sold before the question existed reads as it
+ * always did — no PO on file — until somebody answers it here.
  *
  * A job billed across more than one PO still overrides it per invoice: the
  * invoice's own PO column is the truth for that invoice, and this is the
  * default it starts from.
- *
- * Edited in place rather than in a dialog — three fields off one piece of
- * paper, entered the same way the invoice ledger below is.
  */
 
 /** What the card needs off the project row. */
-export type PurchaseOrderProject = Pick<Project, 'id' | 'po_number' | 'po_amount' | 'po_date'>;
-
-/** How a saved amount reads in the input: whole dollars bare, cents in full. */
-function amountText(amount: number | null): string {
-  if (amount == null) return '';
-  return Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
-}
+export type PurchaseOrderProject = Pick<Project, 'id' | 'customer'> & JobPurchaseOrder;
 
 export function PurchaseOrderCard({
   project,
@@ -61,61 +66,92 @@ export function PurchaseOrderCard({
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const [number, setNumber] = useState(project.po_number ?? '');
-  const [amount, setAmount] = useState(amountText(project.po_amount));
-  const [date, setDate] = useState(project.po_date ?? '');
+  const [form, setForm] = useState<PurchaseOrderForm>(() => purchaseOrderFormFrom(project));
+  // The customer's contacts, loaded the first time the form opens. Null until
+  // then; the id is null when the job's customer was never saved to the list.
+  const [contacts, setContacts] = useState<CustomerContact[] | null>(null);
+  const [customerId, setCustomerId] = useState<number | null>(null);
+  const [contactsLoaded, setContactsLoaded] = useState(false);
 
   // The saved PO, as of the last render from the server. Kept in step while the
   // form is closed — the billing desk rewrites its rows under this card — and
   // left alone while somebody is typing into it.
-  const saved: JobPurchaseOrder = {
-    po_number: project.po_number,
-    po_amount: project.po_amount,
-    po_date: project.po_date,
-  };
+  const {
+    po_number,
+    po_amount,
+    po_date,
+    po_status,
+    billing_contact_id,
+    billing_contact_name,
+    billing_contact_email,
+    billing_contact_phone,
+  } = project;
   useEffect(() => {
     if (editing) return;
-    setNumber(project.po_number ?? '');
-    setAmount(amountText(project.po_amount));
-    setDate(project.po_date ?? '');
-  }, [editing, project.po_number, project.po_amount, project.po_date]);
+    setForm(
+      purchaseOrderFormFrom({
+        po_number,
+        po_amount,
+        po_date,
+        po_status,
+        billing_contact_id,
+        billing_contact_name,
+        billing_contact_email,
+        billing_contact_phone,
+      })
+    );
+  }, [
+    editing,
+    po_number,
+    po_amount,
+    po_date,
+    po_status,
+    billing_contact_id,
+    billing_contact_name,
+    billing_contact_email,
+    billing_contact_phone,
+  ]);
 
-  const recorded = hasPurchaseOrder(saved);
-  const left = poRemaining(saved, invoiced);
-  const over = poOverrun(saved, invoiced);
+  useEffect(() => {
+    if (!editing || contactsLoaded) return;
+    let cancelled = false;
+    billingContactOptionsAction(project.id)
+      .then((res) => {
+        if (cancelled) return;
+        setCustomerId(res.customer_id);
+        setContacts(res.contacts);
+        setContactsLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCustomerId(null);
+        setContacts([]);
+        setContactsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editing, contactsLoaded, project.id]);
+
+  const status = purchaseOrderStatus(project);
+  const left = poRemaining(project, invoiced);
+  const over = poOverrun(project, invoiced);
+  const billTo = billingContactLabel(project);
+
+  function openEditor() {
+    // A job nobody has answered for opens on the question itself; a job with
+    // an answer opens on that answer.
+    setForm(status ? purchaseOrderFormFrom(project) : blankPurchaseOrderForm());
+    setError(null);
+    setEditing(true);
+  }
 
   function save() {
     setError(null);
     start(async () => {
-      const res = await setPurchaseOrderAction(project.id, {
-        po_number: number,
-        po_amount: amount,
-        po_date: date,
-      });
+      const res = await setPurchaseOrderAction(project.id, form);
       if (!res.ok) {
         setError(res.error ?? 'Could not save that.');
-        return;
-      }
-      setEditing(false);
-      onChanged?.();
-      router.refresh();
-    });
-  }
-
-  function remove() {
-    if (!confirm(`Remove PO ${project.po_number} from this job? Invoices keep their own PO.`)) {
-      return;
-    }
-    setError(null);
-    start(async () => {
-      const res = await setPurchaseOrderAction(project.id, {
-        po_number: '',
-        po_amount: '',
-        po_date: '',
-      });
-      if (!res.ok) {
-        setError(res.error ?? 'Could not remove that.');
         return;
       }
       setEditing(false);
@@ -132,98 +168,55 @@ export function PurchaseOrderCard({
           <button
             type="button"
             className="text-xs font-medium text-brand-gray hover:text-brand-ink hover:underline"
-            onClick={() => setEditing(true)}
+            onClick={openEditor}
           >
-            {recorded ? 'Edit PO' : '+ Add PO'}
+            {status === 'received' ? 'Edit PO' : status === 'awaiting' ? 'Record PO' : status === 'none' ? 'Edit' : '+ Add PO'}
           </button>
         )}
       </div>
 
       {editing ? (
         <div className="space-y-3">
-          <div>
-            <label className="text-xs font-semibold uppercase tracking-wide text-brand-gray">
-              PO #
-            </label>
-            <input
-              className="input mt-1"
-              value={number}
-              onChange={(e) => setNumber(e.target.value)}
-              placeholder="e.g. PO-88214"
-              autoFocus
-            />
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="text-xs font-semibold uppercase tracking-wide text-brand-gray">
-                Amount Authorized
-              </label>
-              <input
-                className="input mt-1"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="Optional"
-                inputMode="decimal"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold uppercase tracking-wide text-brand-gray">
-                Date Received
-              </label>
-              <input
-                type="date"
-                className="input mt-1"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-              />
-            </div>
-          </div>
-          <p className="text-xs text-brand-gray">
-            Leave the amount blank for a PO written against the contract with no figure of its own.
-          </p>
+          <PurchaseOrderFields
+            value={form}
+            onChange={(next) => {
+              setForm(next);
+              setError(null);
+            }}
+            contacts={contactsLoaded ? contacts : null}
+            customerId={customerId}
+            customerName={project.customer}
+            disabled={pending}
+            onContactAdded={(c) => setContacts((prev) => [...(prev ?? []), c])}
+          />
 
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            {recorded ? (
-              <button
-                type="button"
-                className="text-xs text-red-500 hover:underline"
-                onClick={remove}
-                disabled={pending}
-              >
-                remove PO
-              </button>
-            ) : (
-              <span />
-            )}
-            <span className="flex items-center gap-2">
-              <button
-                type="button"
-                className="btn-secondary px-3 py-1 text-xs"
-                onClick={() => {
-                  setEditing(false);
-                  setError(null);
-                }}
-                disabled={pending}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-primary px-3 py-1 text-xs"
-                onClick={save}
-                disabled={pending || !number.trim()}
-                title={!number.trim() ? 'Enter the PO number' : undefined}
-              >
-                {pending ? 'Saving…' : 'Save PO'}
-              </button>
-            </span>
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              className="btn-secondary px-3 py-1 text-xs"
+              onClick={() => {
+                setEditing(false);
+                setError(null);
+              }}
+              disabled={pending}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary px-3 py-1 text-xs"
+              onClick={save}
+              disabled={pending}
+            >
+              {pending ? 'Saving…' : 'Save'}
+            </button>
           </div>
         </div>
-      ) : recorded ? (
+      ) : status === 'received' ? (
         <div className="space-y-2">
           <p className="text-lg font-semibold text-brand-ink">{project.po_number}</p>
           <p className="tnum text-xs text-brand-gray">
@@ -247,18 +240,40 @@ export function PurchaseOrderCard({
             )
           )}
 
-          <p className="text-xs text-brand-gray">New invoices start out billed against it.</p>
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
           )}
         </div>
+      ) : status === 'awaiting' ? (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-amber-700">
+            Awaiting the customer&apos;s PO{stage === 'ready_to_bill' ? ' — record it before the invoice goes out.' : '.'}
+          </p>
+        </div>
+      ) : status === 'none' ? (
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-brand-ink">No PO — this customer doesn&apos;t issue them.</p>
+          {billTo ? (
+            <p className="text-sm text-brand-gray">
+              Bill to <strong className="text-brand-ink">{project.billing_contact_name}</strong>
+              {project.billing_contact_email ? (
+                <>
+                  {' · '}
+                  <a className="hover:underline" href={`mailto:${project.billing_contact_email}`}>
+                    {project.billing_contact_email}
+                  </a>
+                </>
+              ) : null}
+              {project.billing_contact_phone ? ` · ${project.billing_contact_phone}` : ''}
+            </p>
+          ) : (
+            <p className="text-sm text-amber-700">Nobody is named to bill to — add a contact.</p>
+          )}
+        </div>
       ) : (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-amber-700">No customer PO on file.</p>
-          <p className="text-xs text-brand-gray">
-            {stage === 'ready_to_bill'
-              ? 'This job is waiting to be billed — record the PO before the invoice goes out, and every invoice raised is filled in from it.'
-              : 'Record it as soon as it arrives, and every invoice raised on this job is filled in from it.'}
+          <p className="text-sm font-medium text-amber-700">
+            No customer PO on file{stage === 'ready_to_bill' ? ' — record it before the invoice goes out.' : '.'}
           </p>
           {error && (
             <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>

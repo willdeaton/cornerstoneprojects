@@ -1,9 +1,10 @@
-import { listNotes, listProjectFiles } from '@/lib/data';
+import { listNotes, listProjectFiles, listProjectReceipts } from '@/lib/data';
 import { listCrewNotes } from '@/lib/schedule-data';
-import { loadProject, requireJobUser } from '../job';
+import { loadProject, requireJobUser, canBill } from '../job';
 import { NotesSection } from '../NotesSection';
 import { CrewNotesSection } from '../CrewNotesSection';
 import { ProjectFiles } from '../ProjectFiles';
+import { ProjectReceipts } from '../ProjectReceipts';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,9 @@ export const dynamic = 'force-dynamic';
  * The files were their own tab until they joined them here. They are the same
  * errand: a photo of the damage and the note explaining it get looked at in one
  * visit, and having to leave the page for the other half was the only thing
- * separating them. `/projects/[id]/files` redirects here so older links land in
+ * separating them. The receipts — what the job cost — run underneath for the
+ * people who can see the money, behind the same gate as Billing.
+ * `/projects/[id]/files` and `/receipts` redirect here so older links land in
  * the right place.
  */
 export default async function ProjectNotesPage({ params }: { params: Promise<{ id: string }> }) {
@@ -26,13 +29,16 @@ export default async function ProjectNotesPage({ params }: { params: Promise<{ i
   const { id: idParam } = await params;
   const project = await loadProject(idParam);
 
-  const [notes, crewNotes, files] = await Promise.all([
+  const biller = canBill(user);
+  const [notes, crewNotes, files, receipts] = await Promise.all([
     listNotes(project.id),
     listCrewNotes(project.id),
     listProjectFiles(project.id),
+    biller ? listProjectReceipts(project.id) : Promise.resolve([]),
   ]);
 
   return (
+    <div className="space-y-6">
     // Three columns where there is room for them; two while there isn't, with
     // the files running the full width underneath rather than sitting in a
     // half-column of their own — the drop zone wants the space.
@@ -55,6 +61,13 @@ export default async function ProjectNotesPage({ params }: { params: Promise<{ i
         </p>
         <ProjectFiles projectId={project.id} files={files} />
       </div>
+    </div>
+
+    {biller && (
+      <div className="card p-5">
+        <ProjectReceipts projectId={project.id} receipts={receipts} />
+      </div>
+    )}
     </div>
   );
 }

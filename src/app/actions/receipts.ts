@@ -11,6 +11,8 @@ import {
   deleteReceipt,
   receiptBelongsToProject,
 } from '@/lib/data';
+import { sniffReceiptUpload } from '@/lib/upload-types';
+import { recordAudit } from '@/lib/audit';
 import { RECEIPT_CATEGORIES, type ReceiptCategory, type ReceiptInput } from '@/lib/types';
 import { cents, parseMoney } from '@/lib/receipt-math';
 import { money } from '@/lib/format';
@@ -110,20 +112,17 @@ interface ParsedImage {
   data: string;
 }
 
-async function parseImage(file: File): Promise<ParsedImage> {
-  const mime = file.type || 'application/octet-stream';
+/** Read the attachment and work out what it is from its bytes; null when it is not a photo or a PDF. */
+async function parseImage(file: File): Promise<ParsedImage | null> {
   const buf = Buffer.from(await file.arrayBuffer());
+  const kind = sniffReceiptUpload(buf, file.name || '');
+  if (!kind) return null;
   return {
     filename: file.name || 'receipt',
-    mime,
+    mime: kind.mime,
     size: file.size,
-    data: `data:${mime};base64,${buf.toString('base64')}`,
+    data: `data:${kind.mime};base64,${buf.toString('base64')}`,
   };
-}
-
-function isAcceptableImage(file: File): boolean {
-  const mime = file.type || '';
-  return mime.startsWith('image/') || mime === 'application/pdf';
 }
 
 /**
@@ -138,7 +137,10 @@ async function parseThumb(formData: FormData): Promise<string | null> {
   // A thumbnail this big isn't one; ignore it rather than storing it.
   if (thumb.size > 500_000) return null;
   const buf = Buffer.from(await thumb.arrayBuffer());
-  return `data:${thumb.type || 'image/jpeg'};base64,${buf.toString('base64')}`;
+  // It is served as image/jpeg; make sure that is what it is.
+  const kind = sniffReceiptUpload(buf, 'thumb.jpg');
+  if (!kind || kind.mime !== 'image/jpeg') return null;
+  return `data:image/jpeg;base64,${buf.toString('base64')}`;
 }
 
 /**
@@ -215,9 +217,19 @@ export async function saveReceiptAction(
   };
 
   // Reject an unusable attachment before writing anything, so a bad file
-  // doesn't leave a receipt half-saved on an edit.
-  if (hasNewImage && !isAcceptableImage(file)) {
-    return { error: 'That file is not a photo or a PDF.' };
+  // doesn't leave a receipt half-saved on an edit. (An oversized one is
+  // handled below: the figures are worth keeping even when the photo isn't.)
+  let img: ParsedImage | null = null;
+  if (hasNewImage && file.size <= MAX_BYTES) {
+    img = await parseImage(file);
+    if (!img) {
+      void recordAudit({
+        kind: 'upload_refused',
+        actorId: user.id,
+        detail: { filename: file.name || 'receipt', claimed: file.type || null },
+      });
+      return { error: 'That file is not a photo or a PDF.' };
+    }
   }
 
   let id = receiptId;
@@ -236,8 +248,7 @@ export async function saveReceiptAction(
       imageError =
         'The receipt was saved, but the photo was over 10 MB and was not attached. ' +
         'Try taking it again — the app shrinks photos automatically.';
-    } else {
-      const img = await parseImage(file);
+    } else if (img) {
       await setReceiptImage({
         receipt_id: id,
         ...img,

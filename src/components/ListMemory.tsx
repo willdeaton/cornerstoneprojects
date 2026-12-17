@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { ORIGINS, isOriginKey, safeBackHref, type OriginKey } from '@/lib/origins';
 import {
   readListHref,
   readListScroll,
@@ -123,5 +124,45 @@ export function BackToList({
     <Link href={href} scroll={false} className={className}>
       {children}
     </Link>
+  );
+}
+
+/**
+ * A "← Back" link that returns to wherever the page was opened from.
+ *
+ * Reads `?from=<origin>` (see `lib/origins.ts`) and uses that origin's remembered
+ * list URL — tab, filters and scroll included — falling back to `defaultKey`
+ * when the link was opened cold. `?back=<path>` names an exact in-app page to
+ * return to instead, for the one hop that isn't a list: a quote opened from
+ * the job it became goes back to that job.
+ *
+ * A client component on purpose: the job page's layout can't read search
+ * params, and this is the only piece of it that needs them.
+ */
+export function OriginBackLink({
+  defaultKey,
+  className,
+}: {
+  defaultKey: OriginKey;
+  className?: string;
+}) {
+  const params = useSearchParams();
+  const from = params.get('from');
+  const back = params.get('back');
+  const key: OriginKey = isOriginKey(from) ? from : defaultKey;
+  const origin = ORIGINS[key];
+
+  const exact = safeBackHref(back, '');
+  if (exact) {
+    return (
+      <Link href={exact} className={className}>
+        ← Back to the job
+      </Link>
+    );
+  }
+  return (
+    <BackToList listKey={key} fallback={origin.fallback} className={className}>
+      ← {origin.label}
+    </BackToList>
   );
 }

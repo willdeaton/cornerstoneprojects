@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
+import { fileResponse } from '@/lib/serve-file';
 import { getReceiptImage } from '@/lib/data';
 
 export const runtime = 'nodejs';
@@ -29,25 +30,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
   const url = new URL(req.url);
   const wantThumb = url.searchParams.get('size') === 'thumb' && !!img.thumb;
-  const source = wantThumb ? img.thumb! : img.data;
-  // The thumbnail is always the JPEG the browser encoded, whatever the original was.
-  const mime = wantThumb ? 'image/jpeg' : img.mime || 'application/octet-stream';
-
-  // Stored as a data URL: data:<mime>;base64,<payload>
-  const comma = source.indexOf(',');
-  const base64 = comma >= 0 ? source.slice(comma + 1) : source;
-  const bytes = Buffer.from(base64, 'base64');
-
   const download = url.searchParams.get('download') === '1';
-  const asciiName = (img.filename || 'receipt').replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
-
-  return new NextResponse(bytes, {
-    status: 200,
-    headers: {
-      'Content-Type': mime,
-      'Content-Length': String(bytes.length),
-      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${asciiName}"`,
-      'Cache-Control': 'private, no-store',
-    },
-  });
+  // The thumbnail is always the JPEG the browser encoded, whatever the original was.
+  return fileResponse(
+    wantThumb
+      ? { data: img.thumb!, mime: 'image/jpeg', filename: img.filename }
+      : { data: img.data, mime: img.mime, filename: img.filename },
+    { download, fallbackName: 'receipt' }
+  );
 }

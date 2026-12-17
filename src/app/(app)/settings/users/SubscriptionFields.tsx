@@ -10,6 +10,7 @@ export interface SubscriptionDefaults {
   work_email?: string | null;
   receives_new_project_emails?: boolean;
   receives_completion_emails?: boolean;
+  receives_monthly_backup_emails?: boolean;
 }
 
 const EMAIL_TYPES: { name: keyof SubscriptionDefaults; label: string; hint: string }[] = [
@@ -22,6 +23,11 @@ const EMAIL_TYPES: { name: keyof SubscriptionDefaults; label: string; hint: stri
     name: 'receives_completion_emails',
     label: 'Completed jobs',
     hint: 'One email at the end of each day listing the jobs marked complete.',
+  },
+  {
+    name: 'receives_monthly_backup_emails',
+    label: 'Monthly backup',
+    hint: 'One email when each month closes, with a ZIP backup of that month\u2019s data attached.',
   },
 ];
 

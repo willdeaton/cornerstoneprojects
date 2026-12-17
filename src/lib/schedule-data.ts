@@ -695,7 +695,13 @@ export async function listSiteDays(
   return q<SiteDay>(
     `SELECT s.id, s.day, s.user_id, u.name, u.role AS detail,
             s.customer_id, COALESCE(c.name, s.site_name) AS site_name,
-            c.address AS site_address, s.note
+            -- Where to drive: the customer's site address when it has one,
+            -- else its street address with city, state and zip folded in.
+            COALESCE(
+              NULLIF(trim(c.site_address), ''),
+              NULLIF(concat_ws(', ', NULLIF(trim(c.address), ''), NULLIF(trim(c.city), ''),
+                               NULLIF(concat_ws(' ', NULLIF(trim(c.state), ''), NULLIF(trim(c.zip), '')), '')), '')
+            ) AS site_address, s.note
        FROM site_days s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN customers c ON c.id = s.customer_id
